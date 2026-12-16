@@ -12,23 +12,37 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-function Run-Cmd([string]$Cmd) {
-    if ($DryRun) { Write-Host "[dry-run] $Cmd" } else { Invoke-Expression $Cmd }
+function Step([scriptblock]$Block, [string]$Label) {
+    if ($DryRun) { Write-Host "[dry-run] $Label" } else { & $Block }
 }
 
 $script:ForceAsk = $false
+$AllowLan = Ask "ALLOW_LAN" "Also allow phones on THIS Wi-Fi network (LAN) to connect directly? [y/N]" "n"
+$BindHost = if ($AllowLan -match '^[yY]') { "0.0.0.0" } else { "127.0.0.1" }
 function Ask([string]$Var, [string]$Prompt, [string]$Default = "") {
     $current = [Environment]::GetEnvironmentVariable($Var)
     if ($script:ForceAsk) {
         if ($current) { $Default = $current }
         if ($DryRun) { return $Default }
-        $answer = Read-Host "$Prompt [$Default]"
+        if ($Var -eq "ADMIN_PASSWORD") {
+            $secure = Read-Host $Prompt -AsSecureString
+            $answer = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto(
+                [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+        } else {
+            $answer = Read-Host "$Prompt [$Default]"
+        }
         if ([string]::IsNullOrWhiteSpace($answer)) { $answer = $Default }
         return $answer
     }
     if ($current) { return $current }
     if ($DryRun) { return $Default }
-    $answer = Read-Host "$Prompt [$Default]"
+    if ($Var -eq "ADMIN_PASSWORD") {
+        $secure = Read-Host $Prompt -AsSecureString
+        $answer = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto(
+            [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    } else {
+        $answer = Read-Host "$Prompt [$Default]"
+    }
     if ([string]::IsNullOrWhiteSpace($answer)) { $answer = $Default }
     return $answer
 }
@@ -42,11 +56,11 @@ while ($true) {
     $Company     = Ask "APP_COMPANY" "Your company name, exactly as it appears in Tally"
     $TallyUrl    = Ask "TALLY_BASE_URL" "Is Tally on this same computer? Press Enter for YES, or type its address like http://192.168.1.10:9000" "http://localhost:9000"
     $AdminUser   = Ask "ADMIN_USERNAME" "Choose an admin username" "admin"
-    $AdminPass   = Ask "ADMIN_PASSWORD" "Choose an admin password (at least 8 characters)"
+    $AdminPass   = Ask "ADMIN_PASSWORD" "Choose an admin password (at least 12 characters)"
     $TdlPath     = Ask "TDL_PATH" "Optional: path to your TRN/TDL file if you have one (press Enter to skip)"
 
     if (-not $Company) { Write-Host "Company name is required - please type it again."; $script:ForceAsk = $true; continue }
-    if ($AdminPass.Length -lt 8) { Write-Host "Admin password must be at least 8 characters - please try again."; $script:ForceAsk = $true; continue }
+    if ($AdminPass.Length -lt 12) { Write-Host "Admin password must be at least 12 characters - please try again."; $script:ForceAsk = $true; continue }
 
     Write-Host ""
     Write-Host "Please double-check:"
@@ -92,12 +106,16 @@ if (-not (Get-Command $Py.Split(' ')[0] -ErrorAction SilentlyContinue)) {
 }
 $VenvPy = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $VenvPy)) {
-    Run-Cmd "$Py -m venv .venv"
+    $pyExeParts = $Py.Split(' ')
+    $pyExe = $pyExeParts[0]
+    $pyPreArgs = @()
+    if ($pyExeParts.Length -gt 1) { $pyPreArgs = $pyExeParts[1..($pyExeParts.Length - 1)] }
+    Step { & $pyExe @pyPreArgs -m venv .venv } "python -m venv .venv"
 }
 if (-not $DryRun -and -not (Test-Path $VenvPy)) {
     throw "Could not create the Python environment. Make sure Python is installed, then re-run."
 }
-Run-Cmd "& '$VenvPy' -m pip install -q --disable-pip-version-check -r backend\requirements.txt"
+Step { & $VenvPy -m pip install -q --disable-pip-version-check -r backend\requirements.txt } "pip install -r backend requirements"
 if (-not $DryRun -and $LASTEXITCODE -ne 0) {
     throw "Installing app components failed (internet connection required). Check the connection and re-run."
 }
@@ -151,6 +169,7 @@ Write-Host "Sales ledger: $SalesLedger | VAT ledger: $VatLedger"
 $Secret = & $VenvPy -c "import secrets; print(secrets.token_hex(32))"
 $DbPath = ($Root -replace '\\', '/') + "/dev.db"
 $EnvBody = @"
+APP_ENV=production
 DATABASE_URL=sqlite:///$DbPath
 SECRET_KEY=$Secret
 TALLY_ENABLED=true
@@ -171,6 +190,10 @@ if ($DryRun) {
     Write-Host ($EnvBody -replace 'SECRET_KEY=.*', 'SECRET_KEY=<generated>' -replace 'ADMIN_PASSWORD=.*', 'ADMIN_PASSWORD=<hidden>')
 } else {
     $EnvBody | Set-Content -Encoding ascii (Join-Path $Root ".env")
+    try {
+        $envPath = Join-Path $Root ".env"
+        & icacls $envPath /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+    } catch { Write-Host "Note: restrict .env permissions manually (it contains your secret key)." }
 }
 
 if ($DryRun) {
@@ -178,7 +201,7 @@ if ($DryRun) {
 } else {
     Write-Host "[5/5] Starting the service (it will also start automatically on boot)..."
     $action = New-ScheduledTaskAction -Execute $VenvPy `
-        -Argument "-m uvicorn app.main:app --app-dir `"$Root\backend`" --host 0.0.0.0 --port 8010" `
+        -Argument "-m uvicorn app.main:app --app-dir `"$Root\backend`" --host $BindHost --port 8010" `
         -WorkingDirectory $Root
     $trigger = New-ScheduledTaskTrigger -AtStartup
     try {
@@ -188,23 +211,27 @@ if ($DryRun) {
         Write-Host "Service installed and started."
     } catch {
         Write-Host "Could not register scheduled task (run PowerShell as Administrator). Start manually:"
-        Write-Host "  & '$VenvPy' -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8010"
+        Write-Host "  & '$VenvPy' -m uvicorn app.main:app --app-dir backend --host $BindHost --port 8010"
     }
-    try {
-        New-NetFirewallRule -DisplayName "AppSales API (8010)" -Direction Inbound -LocalPort 8010 -Protocol TCP -Action Allow -ErrorAction Stop | Out-Null
-        Write-Host "Firewall: port 8010 opened for phones on this network."
-    } catch {
-        Write-Host "Firewall: allow inbound TCP 8010 manually if phones cannot connect:"
-        Write-Host "  New-NetFirewallRule -DisplayName 'AppSales API (8010)' -Direction Inbound -LocalPort 8010 -Protocol TCP -Action Allow"
+    if ($AllowLan -match '^[yY]') {
+        try {
+            New-NetFirewallRule -DisplayName "AppSales API (8010)" -Direction Inbound -LocalPort 8010 -Protocol TCP -Action Allow -ErrorAction Stop | Out-Null
+            Write-Host "Firewall: port 8010 opened for phones on this network."
+        } catch {
+            Write-Host "Firewall: allow inbound TCP 8010 manually if phones cannot connect:"
+            Write-Host "  New-NetFirewallRule -DisplayName 'AppSales API (8010)' -Direction Inbound -LocalPort 8010 -Protocol TCP -Action Allow"
+        }
+    } else {
+        Write-Host "LAN access disabled by design - phones connect via the Cloudflare tunnel."
     }
 }
 
 # Desktop shortcut: double-click icon starts backend in background
 $RunnerBat = Join-Path $Root "run-backend.bat"
-@'
+@"
 @echo off
 cd /d "%~dp0"
-start "AppSales Backend" /min "%~dp0.venv\Scripts\python.exe" -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8010
+start "AppSales Backend" /min "%~dp0.venv\Scripts\python.exe" -m uvicorn app.main:app --app-dir backend --host $BindHost --port 8010
 '@ | Set-Content -Encoding ascii $RunnerBat
 if ($DryRun) {
     Write-Host "[dry-run] would create Desktop shortcut 'AppSales Backend' -> run-backend.bat (background)"
@@ -230,15 +257,15 @@ if ($DryRun) {
 
 $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -like "192.168.*" } | Select-Object -First 1).IPAddress
 if (-not $ip) { $ip = "YOUR-PC-IP" }
-$PhoneUrl = "http://$ip`:8010"
+$PhoneUrl = if ($AllowLan -match '^[yY]') { "http://$ip`:8010" } else { "(run the Cloudflare step above to connect phones)" }
 Write-Host ""
 Write-Host "Optional: let phones connect from ANY Wi-Fi or mobile data (free, via Cloudflare)."
-$setupCf = Ask "SETUP_CLOUDFLARE" "Set that up now? [y/N]" "n"
+$setupCf = Ask "SETUP_CLOUDFLARE" "Set that up now? [Y/n]" "y"
 if ($setupCf -match '^[yY]') {
     Write-Host "Setting up the secure tunnel - a browser will open for Cloudflare login..."
     $CfBin = Join-Path $Root "cloudflared-bin\cloudflared.exe"
     if (-not (Test-Path $CfBin)) {
-        Run-Cmd "New-Item -ItemType Directory -Force (Split-Path $CfBin) | Out-Null; Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile '$CfBin'"
+        Step { New-Item -ItemType Directory -Force (Split-Path $CfBin) | Out-Null; Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $CfBin } "download cloudflared"
     }
     if ($DryRun) {
         Write-Host "[dry-run] would run: $CfBin tunnel login"
@@ -250,7 +277,7 @@ if ($setupCf -match '^[yY]') {
     $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
     if ($TunnelHost) {
         $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
-        Run-Cmd "& '$CfBin' tunnel create $TunnelName 2>`$null; & '$CfBin' tunnel route dns $TunnelName $TunnelHost 2>`$null; Write-Host 'Tunnel created.'"
+        Step { & $CfBin tunnel create $TunnelName 2>$null; & $CfBin tunnel route dns $TunnelName $TunnelHost 2>$null; Write-Host 'Tunnel created.' } "cloudflared tunnel create + route dns"
         $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($DryRun) {
             Write-Host "[dry-run] would write tunnel config for $TunnelHost -> http://localhost:8010 and install the service"
