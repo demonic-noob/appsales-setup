@@ -17,8 +17,6 @@ function Step([scriptblock]$Block, [string]$Label) {
 }
 
 $script:ForceAsk = $false
-$AllowLan = Ask "ALLOW_LAN" "Also allow phones on THIS Wi-Fi network (LAN) to connect directly? [y/N]" "n"
-$BindHost = if ($AllowLan -match '^[yY]') { "0.0.0.0" } else { "127.0.0.1" }
 function Ask([string]$Var, [string]$Prompt, [string]$Default = "") {
     $current = [Environment]::GetEnvironmentVariable($Var)
     if ($script:ForceAsk) {
@@ -82,6 +80,8 @@ while ($true) {
     break
 }
 $script:ForceAsk = $false
+$AllowLan = Ask "ALLOW_LAN" "Also allow phones on THIS Wi-Fi network (LAN) to connect directly? [y/N]" "n"
+$BindHost = if ($AllowLan -match '^[yY]') { "0.0.0.0" } else { "127.0.0.1" }
 $env:TALLY_COMPANY = $Company
 $env:TALLY_BASE_URL = $TallyUrl
 
