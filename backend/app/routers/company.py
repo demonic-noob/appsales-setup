@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from .. import schemas
+from ..config import settings
 from ..db import get_db
 from ..deps import get_current_user, require_roles
 from ..models import CompanyProfile, User, utcnow
@@ -25,6 +26,20 @@ def get_company(
     user: User = Depends(get_current_user),
 ):
     return _get_or_create(db)
+
+
+@router.get("/setup-status")
+def setup_status(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    profile = db.get(CompanyProfile, 1)
+    required = profile is None or not (profile.name or "").strip()
+    return {
+        "setup_required": required,
+        "tally_enabled": settings.tally_enabled,
+        "tally_company": settings.tally_company,
+    }
 
 
 @router.put("", response_model=schemas.CompanyProfileOut)
