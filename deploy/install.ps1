@@ -217,6 +217,12 @@ if ($DryRun) {
         $shortcut.Description = "Start AppSales Backend (background)"
         $shortcut.Save()
         Write-Host "Desktop shortcut created: 'AppSales Backend' - double-click anytime to start in background."
+        $startupShortcut = $shell.CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\AppSales Backend.lnk")
+        $startupShortcut.TargetPath = $RunnerBat
+        $startupShortcut.WorkingDirectory = $Root
+        $startupShortcut.Description = "Start AppSales Backend automatically at login"
+        $startupShortcut.Save()
+        Write-Host "Auto-start enabled: AppSales Backend will launch at every login."
     } catch {
         Write-Host "Could not create desktop shortcut; use run-backend.bat in the AppSales folder to start in background."
     }
