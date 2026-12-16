@@ -49,6 +49,8 @@ class Store:
             {"NAME": "RAK Bank", "PARENT": "Bank Accounts", "CLOSINGBALANCE": "150000", "EMAIL": ""},
             {"NAME": "Emirates NBD", "PARENT": "Bank Accounts", "CLOSINGBALANCE": "80000", "EMAIL": ""},
             {"NAME": "Mashreq Bank", "PARENT": "Bank Accounts", "CLOSINGBALANCE": "25000", "EMAIL": ""},
+            {"NAME": "Sales @ 5%", "PARENT": "Sales Accounts", "GUID": "guid-sales-5"},
+            {"NAME": "Sales @ 0%", "PARENT": "Sales Accounts", "GUID": "guid-sales-0"},
         ]
         self.items = [
             {"NAME": "Widget A", "BASEUNITS": "Nos", "CLOSINGBALANCE": "500", "CLOSINGRATE": "100.00", "GSTHSNNAME": "8479"},

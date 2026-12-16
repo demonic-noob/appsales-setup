@@ -13,6 +13,7 @@ from .db import Base, SessionLocal, engine
 from .models import Bank, Customer, Item, User
 from .routers import auth, banks as banks_router, company as company_router
 from .routers import customers, items, sync as sync_router, vouchers, ws
+from .routers import sales_ledgers as sales_ledgers_router
 from .routers import audit as audit_router
 from .routers import users as users_router
 from .security import hash_password
@@ -76,6 +77,9 @@ async def lifespan(app: FastAPI):
             conn.execute(
                 text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
             )
+    if "sales_ledgers" not in columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN sales_ledgers JSON"))
     _seed()
     manager.set_loop(asyncio.get_running_loop())
     yield
@@ -187,6 +191,7 @@ app.include_router(banks_router.router)
 app.include_router(company_router.router)
 app.include_router(vouchers.router)
 app.include_router(sync_router.router)
+app.include_router(sales_ledgers_router.router)
 app.include_router(users_router.router)
 app.include_router(audit_router.router)
 app.include_router(ws.router)

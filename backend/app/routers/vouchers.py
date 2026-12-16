@@ -9,6 +9,7 @@ from ..deps import get_current_user
 from ..models import Customer, Item, OutboxItem, User, Voucher, utcnow
 from ..services import audit
 from ..services.events import manager
+from ..services.sales_ledgers import resolve_sales_ledger
 
 router = APIRouter(prefix="/vouchers", tags=["vouchers"])
 
@@ -163,6 +164,11 @@ def create_voucher(
     payload["created_by_name"] = user.full_name or user.username
     lines = _normalize_lines(payload.get("lines") or [])
     payload["lines"] = lines
+    if body.voucher_type in ("sales_invoice", "sales_order"):
+        # Auto-picks the only available ledger; validates the chosen one.
+        ledger = resolve_sales_ledger(db, user, payload.get("sales_ledger"))
+        if ledger:
+            payload["sales_ledger"] = ledger
     if body.vat_rate is not None and lines:
         subtotal = sum(float(l.get("amount") or 0) for l in lines)
         payload["vat_amount"] = round(subtotal * float(body.vat_rate) / 100.0, 2)
@@ -231,6 +237,16 @@ def update_voucher(
         return voucher
     lines = _normalize_lines(merged.get("lines") or [])
     merged["lines"] = lines
+    voucher_type = merged.get("voucher_type", voucher.voucher_type)
+    if voucher_type in ("sales_invoice", "sales_order"):
+        if "sales_ledger" in changes:
+            ledger = resolve_sales_ledger(db, user, changes.get("sales_ledger"))
+        elif not merged.get("sales_ledger"):
+            ledger = resolve_sales_ledger(db, user, None)
+        else:
+            ledger = None
+        if ledger:
+            merged["sales_ledger"] = ledger
     _check_stock(db, lines)
     if merged.get("vat_rate") is not None and lines:
         subtotal = sum(float(l.get("amount") or 0) for l in lines)

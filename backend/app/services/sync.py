@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import Bank, Customer, Item, OutboxItem, SyncState, User, Voucher, utcnow
+from ..models import Bank, Customer, Item, OutboxItem, SalesLedger, SyncState, User, Voucher, utcnow
 from .events import manager
 from .tally import TallyClient, TallyError
 from .tally_xml import INTERNAL_VCHTYPE
@@ -357,6 +357,18 @@ def _prune_local_missing(db: Session, model, seen_names: set[str]) -> None:
     ).delete(synchronize_session="fetch")
 
 
+def _upsert_sales_ledger(db: Session, data: dict) -> None:
+    name = str(data.get("NAME") or data.get("LEDGERNAME") or "").strip()
+    if not name:
+        return
+    ledger = db.query(SalesLedger).filter(SalesLedger.name == name).first()
+    if ledger is None:
+        ledger = SalesLedger(name=name)
+        db.add(ledger)
+    ledger.tally_guid = data.get("GUID") or ledger.tally_guid
+    ledger.updated_at = utcnow()
+
+
 def pull_ledgers(db: Session, client: TallyClient) -> dict:
     result = {"ledgers": 0, "banks": 0}
     ledgers = client.get_ledgers()
@@ -375,6 +387,8 @@ def pull_ledgers(db: Session, client: TallyClient) -> dict:
         if "bank" in parent:
             upsert_bank(db, entry)
             banks += 1
+        if "sales account" in parent:
+            _upsert_sales_ledger(db, entry)
     db.flush()
     _prune_missing(db, Customer, ledger_guids)
     if debtor_names:
@@ -513,7 +527,7 @@ def _voucher_dict(voucher: Voucher, action: str = "Create") -> dict:
         "vat_rate": payload.get("vat_rate"),
         "vat_amount": payload.get("vat_amount"),
         "vat_ledger": settings.tally_vat_ledger,
-        "sales_ledger": settings.tally_sales_ledger,
+        "sales_ledger": payload.get("sales_ledger") or settings.tally_sales_ledger,
         "lpo_no": payload.get("lpo_no"),
         "lpo_date": payload.get("lpo_date"),
         "do_no": payload.get("do_no"),
@@ -626,7 +640,13 @@ def push_outbox(db: Session, limit: int = 50, client: TallyClient | None = None)
         if voucher.party_name:
             needed.append((voucher.party_name, "Sundry Debtors"))
         if voucher.voucher_type in ("sales_invoice", "sales_order"):
-            needed.append((settings.tally_sales_ledger, "Sales Accounts"))
+            needed.append(
+                (
+                    (voucher.payload or {}).get("sales_ledger")
+                    or settings.tally_sales_ledger,
+                    "Sales Accounts",
+                )
+            )
         if float(payload.get("vat_amount") or 0) > 0:
             needed.append((settings.tally_vat_ledger, "Duties & Taxes"))
         for name, parent in needed:

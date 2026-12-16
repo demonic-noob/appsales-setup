@@ -19,6 +19,8 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), default="")
     role: Mapped[str] = mapped_column(String(20), default="salesman")
     tally_salesman_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Sales ledgers this account may bill on (JSON list of ledger names).
+    sales_ledgers: Mapped[list | None] = mapped_column(JSON, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -114,6 +116,15 @@ class SyncState(Base):
 
 class Bank(Base):
     __tablename__ = "banks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tally_guid: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SalesLedger(Base):
+    __tablename__ = "sales_ledgers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tally_guid: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)

@@ -10,6 +10,12 @@ from ..security import hash_password
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+def _clean_ledgers(names) -> list[str]:
+    return list(
+        dict.fromkeys(str(n).strip() for n in (names or []) if str(n).strip())
+    )[:50]
+
+
 @router.get("", response_model=list[schemas.UserOut])
 def list_users(
     db: Session = Depends(get_db),
@@ -33,6 +39,11 @@ def create_user(
         full_name=body.full_name,
         role=body.role,
         tally_salesman_name=body.tally_salesman_name,
+        sales_ledgers=(
+            _clean_ledgers(body.sales_ledgers)
+            if body.sales_ledgers is not None
+            else None
+        ),
     )
     db.add(new_user)
     db.commit()
@@ -54,6 +65,8 @@ def update_user(
         raise HTTPException(status_code=400, detail="You cannot deactivate yourself")
     changes = body.model_dump(exclude_unset=True)
     password = changes.pop("password", None)
+    if "sales_ledgers" in changes:
+        changes["sales_ledgers"] = _clean_ledgers(changes["sales_ledgers"])
     for field, value in changes.items():
         setattr(target, field, value)
     if password:
