@@ -8,7 +8,13 @@ from .. import schemas
 from ..db import get_db
 from ..deps import get_current_user
 from ..models import User
-from ..security import create_access_token, hash_password, verify_password
+from ..security import (
+    DUMMY_HASH,
+    create_access_token,
+    create_ws_ticket,
+    hash_password,
+    verify_password,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -54,7 +60,12 @@ def login(
     key = _key(request, form.username)
     _check_locked(key)
     user = db.query(User).filter(User.username == form.username).first()
-    if user is None or not verify_password(form.password, user.hashed_password):
+    # Always run a verify (dummy hash for unknown users) so response
+    # timing does not reveal whether the username exists.
+    password_ok = verify_password(
+        form.password, user.hashed_password if user else DUMMY_HASH
+    )
+    if user is None or not password_ok:
         _record_failure(key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -63,7 +74,9 @@ def login(
     if not user.is_active:
         raise HTTPException(status_code=403, detail="User disabled")
     _attempts.pop(key, None)
-    return schemas.Token(access_token=create_access_token(user.username))
+    return schemas.Token(
+        access_token=create_access_token(user.username, user.token_version or 0)
+    )
 
 
 @router.get("/me", response_model=schemas.UserOut)
@@ -80,5 +93,11 @@ def change_password(
     if not verify_password(body.current_password, user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is wrong")
     user.hashed_password = hash_password(body.new_password)
+    user.token_version = (user.token_version or 0) + 1
     db.commit()
     return {"changed": True}
+
+
+@router.post("/ws-ticket")
+def ws_ticket(user: User = Depends(get_current_user)):
+    return {"ticket": create_ws_ticket(user.username, user.token_version or 0)}

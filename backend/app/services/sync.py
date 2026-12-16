@@ -71,11 +71,18 @@ def _extract_address(data: dict) -> str | None:
 
 
 def _set_state(db: Session, key: str, value: str) -> None:
+    from sqlalchemy.exc import IntegrityError
+
     state = db.get(SyncState, key)
     if state is None:
-        state = SyncState(key=key, value=value)
-        db.add(state)
-    else:
+        try:
+            with db.begin_nested():
+                db.add(SyncState(key=key, value=value))
+                db.flush()
+            return
+        except IntegrityError:
+            state = db.get(SyncState, key)
+    if state is not None:
         state.value = value
         state.updated_at = utcnow()
 

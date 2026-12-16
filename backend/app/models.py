@@ -20,6 +20,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default="salesman")
     tally_salesman_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

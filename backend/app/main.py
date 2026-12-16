@@ -103,12 +103,20 @@ def _seed() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if settings.secret_key == "change-me-in-production":
-        print(
-            "WARNING: SECRET_KEY is the default value. "
-            "Set a long random SECRET_KEY in .env before production use.",
-            flush=True,
+        raise RuntimeError(
+            "SECRET_KEY is the well-known default value — refusing to start. "
+            "Set a long random SECRET_KEY in .env (the installer does this for you)."
         )
     Base.metadata.create_all(bind=engine)
+    # Lightweight migration for existing databases (no Alembic in this app).
+    from sqlalchemy import inspect, text
+
+    columns = {c["name"] for c in inspect(engine).get_columns("users")}
+    if "token_version" not in columns:
+        with engine.begin() as conn:
+            conn.execute(
+                text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+            )
     _seed()
     manager.set_loop(asyncio.get_running_loop())
     if settings.tally_enabled and settings.tally_poll_interval_seconds > 0:
@@ -128,7 +136,15 @@ async def lifespan(app: FastAPI):
         scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+_is_prod = settings.app_env == "production"
+app = FastAPI(
+    title=settings.app_name,
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
+)
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Per-IP limit: 300 requests/minute (health checks exempt)."""

@@ -1,11 +1,18 @@
 import datetime as dt
 
 from jose import JWTError, jwt
-from passlib.context import CryptContext
+from pwdlib import PasswordHash
+from pwdlib.hashers.argon2 import Argon2Hasher
+from pwdlib.hashers.bcrypt import BcryptHasher
 
 from .config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# New hashes are Argon2id; legacy bcrypt hashes still verify.
+pwd_context = PasswordHash((Argon2Hasher(), BcryptHasher()))
+
+# Verified against when the username does not exist, so login timing
+# does not reveal which usernames are valid.
+DUMMY_HASH = pwd_context.hash("dummy-password-for-timing-equalization")
 
 
 def hash_password(password: str) -> str:
@@ -19,17 +26,50 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(subject: str, expires_minutes: int | None = None) -> str:
+def create_access_token(
+    subject: str, token_version: int = 0, expires_minutes: int | None = None
+) -> str:
     expire = dt.datetime.now(dt.timezone.utc) + dt.timedelta(
         minutes=expires_minutes or settings.access_token_expire_minutes
     )
-    payload = {"sub": subject, "exp": expire}
+    payload = {"sub": subject, "exp": expire, "tv": token_version}
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 
-def decode_token(token: str) -> str:
+def create_ws_ticket(subject: str, token_version: int = 0) -> str:
+    """Short-lived (60s) ticket for the WebSocket handshake, so the
+    long-lived access token never appears in URLs/logs."""
+    expire = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=60)
+    payload = {"sub": subject, "exp": expire, "tv": token_version, "purpose": "ws"}
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
+
+
+def decode_token_details(token: str) -> tuple[str, int]:
     payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
     subject = payload.get("sub")
     if not subject:
         raise JWTError("missing subject")
+    try:
+        version = int(payload.get("tv", 0))
+    except (TypeError, ValueError):
+        version = 0
+    return subject, version
+
+
+def decode_token(token: str) -> str:
+    subject, _version = decode_token_details(token)
     return subject
+
+
+def decode_ws_ticket(token: str) -> tuple[str, int]:
+    payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
+    if payload.get("purpose") != "ws":
+        raise JWTError("not a ws ticket")
+    subject = payload.get("sub")
+    if not subject:
+        raise JWTError("missing subject")
+    try:
+        version = int(payload.get("tv", 0))
+    except (TypeError, ValueError):
+        version = 0
+    return subject, version

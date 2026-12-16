@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import User
-from .security import decode_token
+from .security import decode_token_details
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
@@ -19,11 +19,11 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        username = decode_token(token)
+        username, version = decode_token_details(token)
     except JWTError:
         raise credentials_error
     user = db.query(User).filter(User.username == username).first()
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or (user.token_version or 0) != version:
         raise credentials_error
     return user
 

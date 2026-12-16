@@ -24,7 +24,7 @@ class UserOut(BaseModel):
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=8, max_length=72)
     full_name: str = ""
     role: Literal["admin", "manager", "salesman"] = "salesman"
     tally_salesman_name: str | None = None
@@ -35,12 +35,12 @@ class UserUpdate(BaseModel):
     role: Literal["admin", "manager", "salesman"] | None = None
     tally_salesman_name: str | None = None
     is_active: bool | None = None
-    password: str | None = Field(default=None, min_length=8, max_length=128)
+    password: str | None = Field(default=None, min_length=8, max_length=72)
 
 
 class PasswordChange(BaseModel):
     current_password: str
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=8, max_length=72)
 
 
 class AuditOut(BaseModel):
@@ -97,10 +97,10 @@ class ItemOut(BaseModel):
 
 
 class VoucherLine(BaseModel):
-    item_name: str
-    quantity: float = 1.0
-    rate: float = 0.0
-    amount: float | None = None
+    item_name: str = Field(min_length=1, max_length=255)
+    quantity: float = Field(default=1.0, ge=0, le=1_000_000_000)
+    rate: float = Field(default=0.0, ge=0, le=1_000_000_000)
+    amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
     unit: str | None = None
     hsn: str | None = None
 
@@ -108,7 +108,7 @@ class VoucherLine(BaseModel):
 class VoucherCreate(BaseModel):
     voucher_type: VoucherKind
     date: dt.date
-    party_name: str
+    party_name: str = Field(min_length=1, max_length=255)
     party_gstin: str | None = None
     party_address: str | None = None
     voucher_number: str | None = None
@@ -120,9 +120,9 @@ class VoucherCreate(BaseModel):
     cheque_bank: str | None = None
     cheque_date: dt.date | None = None
     place_of_supply: str | None = None
-    vat_rate: float | None = None
-    vat_amount: float | None = None
-    amount: float | None = None
+    vat_rate: float | None = Field(default=None, ge=0, le=100)
+    vat_amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
+    amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
     lpo_no: str | None = None
     lpo_date: dt.date | None = None
     do_no: str | None = None
@@ -132,7 +132,7 @@ class VoucherCreate(BaseModel):
     contact_email: str | None = None
     notes: str | None = None
     amount_in_words: str | None = None
-    lines: list[VoucherLine] = Field(default_factory=list)
+    lines: list[VoucherLine] = Field(default_factory=list, max_length=500)
 
 
 class VoucherUpdate(BaseModel):
@@ -150,9 +150,9 @@ class VoucherUpdate(BaseModel):
     cheque_bank: str | None = None
     cheque_date: dt.date | None = None
     place_of_supply: str | None = None
-    vat_rate: float | None = None
-    vat_amount: float | None = None
-    amount: float | None = None
+    vat_rate: float | None = Field(default=None, ge=0, le=100)
+    vat_amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
+    amount: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
     lpo_no: str | None = None
     lpo_date: dt.date | None = None
     do_no: str | None = None
@@ -162,7 +162,7 @@ class VoucherUpdate(BaseModel):
     contact_email: str | None = None
     notes: str | None = None
     amount_in_words: str | None = None
-    lines: list[VoucherLine] | None = None
+    lines: list[VoucherLine] | None = Field(default=None, max_length=500)
 
 
 class VoucherOut(BaseModel):
@@ -173,7 +173,7 @@ class VoucherOut(BaseModel):
     voucher_type: str
     voucher_number: str | None = None
     date: dt.date
-    party_name: str
+    party_name: str = Field(min_length=1, max_length=255)
     amount: float
     status: str
     source: str

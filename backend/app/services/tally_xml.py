@@ -1,8 +1,9 @@
 import io
 import re
-import xml.etree.ElementTree as ET
 from datetime import date as date_cls
 from xml.sax.saxutils import escape
+
+import defusedxml.ElementTree as ET
 
 TALLY_VCHTYPE = {
     "sales_order": "Sales Order",
@@ -586,7 +587,7 @@ def parse_objects(xml_text: str) -> list[dict]:
             if el.tag in OBJECT_TAGS and len(list(el)) > 0:
                 objects.append(_element_to_dict(el))
                 el.clear()
-    except ET.ParseError:
+    except (ET.ParseError, ValueError):
         return []
     return objects
 
@@ -611,6 +612,6 @@ def parse_errors(xml_text: str) -> list[str]:
                 if count > 0:
                     errors.append(f"{el.tag}={text}")
                 el.clear()
-    except ET.ParseError:
+    except (ET.ParseError, ValueError):
         return [xml_text[:500] or "Unparseable Tally response"]
     return errors

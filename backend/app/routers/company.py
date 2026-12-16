@@ -31,7 +31,8 @@ def get_company(
 def update_company(
     body: schemas.CompanyProfileUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("admin", "manager")),
+    # Bank details live here — admin only (prevents payment diversion).
+    user: User = Depends(require_roles("admin")),
 ):
     profile = _get_or_create(db)
     for key, value in body.model_dump(exclude_unset=True).items():

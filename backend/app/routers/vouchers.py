@@ -21,17 +21,21 @@ def _push_bg() -> None:
         db.close()
 
 
-def _compute_total(amount: float | None, lines: list[dict]) -> float:
-    if amount is not None:
-        return float(amount)
-    total = 0.0
-    for line in lines:
-        line_amount = line.get("amount")
-        if line_amount is not None:
-            total += float(line_amount)
-        else:
-            total += float(line.get("quantity", 0)) * float(line.get("rate", 0))
-    return total
+def _compute_total(
+    amount: float | None, lines: list[dict], vat_amount: float | None = None
+) -> float:
+    if lines:
+        # Server-side authoritative total: recomputed from lines (+VAT),
+        # never trusting a client-supplied amount for line vouchers.
+        total = 0.0
+        for line in lines:
+            line_amount = line.get("amount")
+            if line_amount is not None:
+                total += float(line_amount)
+            else:
+                total += float(line.get("quantity", 0)) * float(line.get("rate", 0))
+        return total + float(vat_amount or 0)
+    return float(amount or 0)
 
 
 def _salesman_keys(user: User) -> list[str]:
@@ -45,6 +49,14 @@ def _salesman_can_access(db: Session, user: User, voucher: Voucher) -> bool:
     if user.role != "salesman":
         return True
     return voucher.created_by == user.id or voucher.source == "tally"
+
+
+def _salesman_can_modify(user: User, voucher: Voucher) -> bool:
+    # Read: any tally voucher. Modify (edit/cancel/delete): only your own
+    # (or admin/manager) — prevents cross-salesman tampering.
+    if user.role != "salesman":
+        return True
+    return voucher.created_by == user.id
 
 
 @router.get("", response_model=list[schemas.VoucherOut])
@@ -111,7 +123,7 @@ def create_voucher(
     payload = body.model_dump(mode="json")
     payload["created_by_name"] = user.full_name or user.username
     lines = payload.get("lines") or []
-    total = _compute_total(body.amount, lines)
+    total = _compute_total(body.amount, lines, body.vat_amount)
 
     if body.voucher_type == "receipt" and total <= 0:
         raise HTTPException(status_code=422, detail="Receipt requires a positive amount")
@@ -161,7 +173,7 @@ def update_voucher(
     voucher = db.get(Voucher, voucher_id)
     if voucher is None or voucher.status == "deleted":
         raise HTTPException(status_code=404, detail="Voucher not found")
-    if not _salesman_can_access(db, user, voucher):
+    if not _salesman_can_modify(user, voucher):
         raise HTTPException(status_code=403, detail="Not allowed")
     if voucher.status == "cancelled":
         raise HTTPException(status_code=400, detail="Voucher is cancelled")
@@ -175,7 +187,7 @@ def update_voucher(
         return voucher
     _check_stock(db, merged.get("lines") or [])
     lines = merged.get("lines") or []
-    total = _compute_total(merged.get("amount"), lines)
+    total = _compute_total(merged.get("amount"), lines, merged.get("vat_amount"))
 
     voucher.payload = merged
     voucher.voucher_type = merged.get("voucher_type", voucher.voucher_type)
@@ -221,7 +233,7 @@ def cancel_voucher(
     voucher = db.get(Voucher, voucher_id)
     if voucher is None or voucher.status == "deleted":
         raise HTTPException(status_code=404, detail="Voucher not found")
-    if not _salesman_can_access(db, user, voucher):
+    if not _salesman_can_modify(user, voucher):
         raise HTTPException(status_code=403, detail="Not allowed")
     if voucher.status == "cancelled":
         return voucher
@@ -258,7 +270,7 @@ def delete_voucher(
     voucher = db.get(Voucher, voucher_id)
     if voucher is None or voucher.status == "deleted":
         raise HTTPException(status_code=404, detail="Voucher not found")
-    if not _salesman_can_access(db, user, voucher):
+    if not _salesman_can_modify(user, voucher):
         raise HTTPException(status_code=403, detail="Not allowed")
 
     before = {"status": voucher.status, "payload": voucher.payload}

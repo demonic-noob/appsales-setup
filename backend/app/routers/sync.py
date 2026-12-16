@@ -1,4 +1,7 @@
-from fastapi import APIRouter, BackgroundTasks, Depends
+import time
+from collections import deque
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -66,15 +69,29 @@ def sync_items(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "manager", "salesman")),
 ):
+    _push_rate_check("items:" + user.username)
     return sync_service.run_item_sync(db)
 
 
 @router.post("/masters")
 def sync_masters(
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("admin", "manager", "salesman")),
+    user: User = Depends(require_roles("admin", "manager")),
 ):
     return sync_service.run_master_sync(db)
+
+
+_push_hits: dict[str, deque] = {}
+
+
+def _push_rate_check(username: str) -> None:
+    now = time.monotonic()
+    bucket = _push_hits.setdefault(username, deque())
+    while bucket and now - bucket[0] > 60:
+        bucket.popleft()
+    if len(bucket) >= 10:
+        raise HTTPException(status_code=429, detail="Too many push requests. Slow down.")
+    bucket.append(now)
 
 
 @router.post("/run")
@@ -91,4 +108,5 @@ def push(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "manager", "salesman")),
 ):
+    _push_rate_check(user.username)
     return sync_service.run_push_only(db)

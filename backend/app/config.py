@@ -9,11 +9,12 @@ class Settings(BaseSettings):
     app_name: str = "Tally Field Sales API"
     secret_key: str = "change-me-in-production"
     algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60 * 24
+    access_token_expire_minutes: int = 60 * 12
+    app_env: str = "development"
 
     database_url: str = "postgresql+psycopg://appsales:appsales@db:5432/appsales"
 
-    cors_origins: str = "*"
+    cors_origins: str = ""
 
     tally_enabled: bool = False
     tally_read_only: bool = False
@@ -36,7 +37,7 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str = "admin123"
     admin_full_name: str = "Administrator"
-    seed_demo: bool = True
+    seed_demo: bool = False
 
     @property
     def cors_origin_list(self) -> list[str]:

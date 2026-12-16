@@ -58,6 +58,9 @@ def update_user(
         setattr(target, field, value)
     if password:
         target.hashed_password = hash_password(password)
+    if password or changes.get("is_active") is False:
+        # Revoke all existing tokens for this user.
+        target.token_version = (target.token_version or 0) + 1
     db.commit()
     db.refresh(target)
     return target
