@@ -11,7 +11,7 @@ backend_pid() {
 
 start_backend() {
   nohup .venv/bin/uvicorn app.main:app --app-dir backend \
-    --host 0.0.0.0 --port $PORT >/tmp/appsales-backend.log 2>&1 &
+    --host 127.0.0.1 --port $PORT >/tmp/appsales-backend.log 2>&1 &
   sleep 2
   if [ -n "$(backend_pid)" ]; then
     echo "Backend started (port $PORT). Log: /tmp/appsales-backend.log"
