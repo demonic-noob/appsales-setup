@@ -1,5 +1,5 @@
 @echo off
-REM AppSales backend uninstaller (Windows) — double-click to run.
+REM AppSales backend uninstaller (Windows) -- double-click to run.
 REM Elevates to Administrator, runs deploy\uninstall.ps1, keeps window open.
 title AppSales Uninstall
 echo.
