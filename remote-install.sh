@@ -6,7 +6,15 @@
 set -euo pipefail
 
 ZIP_URL="${APPSALES_ZIP_URL:-https://github.com/demonic-noob/appsales-setup/releases/latest/download/AppSales-Setup.zip}"
-TARGET="${APPSALES_HOME:-$HOME/AppSales}"
+if [ -n "${APPSALES_HOME:-}" ]; then
+  TARGET="$APPSALES_HOME"
+elif sudo -n mkdir -p /opt/AppSales 2>/dev/null; then
+  sudo chown "$USER" /opt/AppSales 2>/dev/null || true
+  TARGET="/opt/AppSales"
+else
+  TARGET="$HOME/AppSales"
+fi
+echo "Install location: $TARGET"
 
 echo "AppSales Setup — downloading installer package..."
 mkdir -p "$TARGET"

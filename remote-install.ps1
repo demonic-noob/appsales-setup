@@ -3,7 +3,14 @@
 # Downloads the setup zip, extracts it, and runs the installer.
 # Override source/target with $env:APPSALES_ZIP_URL / $env:APPSALES_HOME.
 $ZipUrl = if ($env:APPSALES_ZIP_URL) { $env:APPSALES_ZIP_URL } else { "https://github.com/demonic-noob/appsales-setup/releases/latest/download/AppSales-Setup.zip" }
-$Target = if ($env:APPSALES_HOME) { $env:APPSALES_HOME } else { Join-Path $env:USERPROFILE "AppSales" }
+$Target = if ($env:APPSALES_HOME) { $env:APPSALES_HOME } else { "C:\AppSales" }
+try {
+    New-Item -ItemType Directory -Force $Target -ErrorAction Stop | Out-Null
+} catch {
+    $Target = Join-Path $env:USERPROFILE "AppSales"
+    New-Item -ItemType Directory -Force $Target | Out-Null
+}
+Write-Host "Install location: $Target"
 
 Write-Host "AppSales Setup - downloading installer package..."
 New-Item -ItemType Directory -Force $Target | Out-Null
