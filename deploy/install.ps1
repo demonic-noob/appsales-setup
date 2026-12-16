@@ -212,8 +212,7 @@ if ($DryRun) {
     try {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut("$env:USERPROFILE\Desktop\AppSales Backend.lnk")
-        $shortcut.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$Root\toggle-backend.ps1`""
+        $shortcut.TargetPath = Join-Path $Root "toggle-backend.bat"
         $shortcut.WorkingDirectory = $Root
         $shortcut.Description = "AppSales Backend: start / restart / stop"
         $shortcut.Save()

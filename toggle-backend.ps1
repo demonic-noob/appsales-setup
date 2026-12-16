@@ -14,14 +14,14 @@ function Get-BackendPid {
 }
 
 function Start-Backend {
-    Start-Process $Py `
-        -ArgumentList "-m uvicorn app.main:app --app-dir `"$BackendDir`" --host 0.0.0.0 --port $Port" `
-        -WorkingDirectory $Root -WindowStyle Minimized
+    $log = Join-Path $Root "backend.log"
+    $cmdLine = '/c "' + $Py + '" -m uvicorn app.main:app --app-dir "' + $BackendDir + '" --host 0.0.0.0 --port ' + $Port + ' >> "' + $log + '" 2>&1'
+    Start-Process cmd -ArgumentList $cmdLine -WorkingDirectory $Root -WindowStyle Minimized
     Start-Sleep -Seconds 2
     if (Get-BackendPid) {
         Write-Host "Backend started (port $Port)."
     } else {
-        Write-Host "Backend did not start - check the minimized window for errors."
+        Write-Host "Backend did not start - read backend.log in this folder for the error."
     }
 }
 
