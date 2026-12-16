@@ -3,12 +3,20 @@ import datetime as dt
 from jose import JWTError, jwt
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
-from pwdlib.hashers.bcrypt import BcryptHasher
 
 from .config import settings
 
-# New hashes are Argon2id; legacy bcrypt hashes still verify.
-pwd_context = PasswordHash((Argon2Hasher(), BcryptHasher()))
+# New hashes are Argon2id; legacy bcrypt hashes still verify when the
+# optional bcrypt package is available (fresh installs may not have it).
+_hashers = [Argon2Hasher()]
+try:
+    import bcrypt  # noqa: F401
+    from pwdlib.hashers.bcrypt import BcryptHasher
+
+    _hashers.append(BcryptHasher())
+except Exception:
+    pass
+pwd_context = PasswordHash(tuple(_hashers))
 
 # Verified against when the username does not exist, so login timing
 # does not reveal which usernames are valid.
