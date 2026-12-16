@@ -245,9 +245,11 @@ if ($setupCf -match '^[yY]') {
     } else {
         & $CfBin tunnel login
     }
-    $TunnelHost = Ask "TUNNEL_HOSTNAME" "Hostname for the phones, e.g. appsales.yourdomain.com"
+    $TunnelDomain = Ask "TUNNEL_DOMAIN" "Your domain on Cloudflare (e.g. softtech.me)" "softtech.me"
+    $CompanySlug = ($Company.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
+    $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
     if ($TunnelHost) {
-        $TunnelName = ($TunnelHost -split '\.')[0]
+        $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
         Run-Cmd "& '$CfBin' tunnel create $TunnelName 2>`$null; & '$CfBin' tunnel route dns $TunnelName $TunnelHost 2>`$null; Write-Host 'Tunnel created.'"
         $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($DryRun) {

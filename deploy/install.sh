@@ -242,9 +242,11 @@ if [ "$SETUP_CLOUDFLARE" = "y" ] || [ "$SETUP_CLOUDFLARE" = "Y" ]; then
   else
     "$CF_BIN" tunnel login || true
   fi
-  ask TUNNEL_HOSTNAME "Hostname for the phones, e.g. appsales.yourdomain.com" "${TUNNEL_HOSTNAME:-}"
+  ask TUNNEL_DOMAIN "Your domain on Cloudflare (e.g. softtech.me)" "${TUNNEL_DOMAIN:-softtech.me}"
+  COMPANY_SLUG=$(echo "$APP_COMPANY" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g; s/^-//; s/-$//')
+  ask TUNNEL_HOSTNAME "Phone hostname (one per company, under your domain)" "${TUNNEL_HOSTNAME:-$COMPANY_SLUG.$TUNNEL_DOMAIN}"
   if [ -n "$TUNNEL_HOSTNAME" ]; then
-    TUNNEL_NAME=$(echo "$TUNNEL_HOSTNAME" | cut -d. -f1)
+    TUNNEL_NAME="appsales-$(echo "$TUNNEL_HOSTNAME" | cut -d. -f1)"
     run "$CF_BIN tunnel create $TUNNEL_NAME || true"
     run "$CF_BIN tunnel route dns $TUNNEL_NAME $TUNNEL_HOSTNAME || true"
     TUNNEL_UUID=$(ls ~/.cloudflared/*.json 2>/dev/null | head -1 | sed 's/.*\///;s/\.json//')
