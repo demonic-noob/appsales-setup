@@ -50,6 +50,12 @@ Write-Host "  AppSales Setup"
 Write-Host "  ----------------"
 Write-Host "  We will set everything up for you. Just answer a few questions."
 Write-Host ""
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    Write-Host "Note: for auto-start on boot + firewall setup, re-run this from PowerShell as Administrator."
+    Write-Host "      (You can continue now and start manually with the desktop icon.)"
+    Write-Host ""
+}
 while ($true) {
     $Company     = Ask "APP_COMPANY" "Your company name, exactly as it appears in Tally"
     $TallyUrl    = Ask "TALLY_BASE_URL" "Is Tally on this same computer? Press Enter for YES, or type its address like http://192.168.1.10:9000" "http://localhost:9000"
@@ -129,7 +135,12 @@ $detectOut = & $VenvPy @detectArgs 2>$null | Out-String
 $ErrorActionPreference = $prevEAP
 $winner = ($detectOut -split "`n" | Where-Object { $_ -match '^WINNER:' } | Select-Object -First 1)
 if ($winner) { $TrnField = ($winner -split ':')[1].Trim() }
-Write-Host "Tax numbers (TRN) will sync automatically."
+if ($winner) {
+    Write-Host "Tax numbers (TRN) will sync automatically."
+} else {
+    Write-Host "Note: TRN field auto-detection found nothing (is Tally open with the company loaded?)."
+    Write-Host "      Defaults will be used - re-run tools\detect_trn_field.py later to confirm."
+}
 
 Write-Host "[3/5] Finding your sales and VAT ledgers in Tally..."
 $ledgerScript = Join-Path $env:TEMP "appsales-detect-ledgers.py"
@@ -204,10 +215,12 @@ if ($DryRun) {
         -Argument "-m uvicorn app.main:app --app-dir `"$Root\backend`" --host $BindHost --port 8010" `
         -WorkingDirectory $Root
     $trigger = New-ScheduledTaskTrigger -AtStartup
+    $script:ServiceOk = $false
     try {
         Register-ScheduledTask -TaskName "AppSalesBackend" -Action $action -Trigger $trigger `
             -Description "AppSales backend (port 8010)" -Force | Out-Null
         Start-ScheduledTask -TaskName "AppSalesBackend"
+        $script:ServiceOk = $true
         Write-Host "Service installed and started."
     } catch {
         Write-Host "Could not register scheduled task (run PowerShell as Administrator). Start manually:"
@@ -299,7 +312,12 @@ ingress:
 }
 Write-Host ""
 Write-Host "  ----------------------------------------"
-Write-Host "  All done - AppSales is running."
+if ($script:ServiceOk) {
+    Write-Host "  All done - AppSales is running."
+} else {
+    Write-Host "  Install done - start the backend with the desktop icon"
+    Write-Host "  ('AppSales Backend'), or from PowerShell as Administrator."
+}
 Write-Host "  ----------------------------------------"
 Write-Host "  On the phone app, use this Server URL:"
 Write-Host "      $PhoneUrl"
