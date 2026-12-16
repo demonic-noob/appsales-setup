@@ -210,6 +210,12 @@ if ($DryRun) {
     Write-Host "[dry-run] would create scheduled task AppSalesBackend (uvicorn port 8010)"
 } else {
     Write-Host "[5/5] Starting the service (it will also start automatically on boot)..."
+    # Stop any backend already running (old install / login auto-start), otherwise
+    # the new one can't bind port 8010 and keeps serving stale code.
+    try { Stop-ScheduledTask -TaskName "AppSalesBackend" -ErrorAction SilentlyContinue } catch {}
+    Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue |
+        ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
     $action = New-ScheduledTaskAction -Execute $VenvPy `
         -Argument "-m uvicorn app.main:app --app-dir `"$Root\backend`" --host $BindHost --port 8010" `
         -WorkingDirectory $Root
