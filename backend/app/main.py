@@ -12,7 +12,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import settings
 from .db import Base, SessionLocal, engine
-from .models import Bank, CompanyProfile, Customer, Item, User
+from .models import Bank, Customer, Item, User
 from .routers import auth, banks as banks_router, company as company_router
 from .routers import customers, items, sync as sync_router, vouchers, ws
 from .routers import audit as audit_router
@@ -71,29 +71,6 @@ def _seed() -> None:
                     Bank(name="Abu Dhabi Commercial Bank"),
                     Bank(name="First Abu Dhabi Bank"),
                 ]
-            )
-        if settings.seed_demo and db.get(CompanyProfile, 1) is None:
-            db.add(
-                CompanyProfile(
-                    id=1,
-                    name="Demo Company LLC",
-                    address="",
-                    trn="",
-                    email="",
-                    website="",
-                    phones="",
-                    bank_beneficiary="",
-                    bank_account_no="",
-                    bank_name="",
-                    bank_swift="",
-                    bank_iban="",
-                    cheque_favour="Demo Company LLC",
-                    declaration=(
-                        "We declare that this invoice shows the actual price of the "
-                        "goods described and that all particulars are true and correct."
-                    ),
-                    signatory="For Demo Company LLC",
-                )
             )
         db.commit()
     finally:
