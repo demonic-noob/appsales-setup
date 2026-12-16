@@ -602,6 +602,26 @@ def parse_objects(xml_text: str) -> list[dict]:
     return objects
 
 
+def parse_import_counts(xml_text: str) -> dict[str, int]:
+    """Counters Tally returns for an import (CREATED / ALTERED / DELETED /
+    IGNORED / ERRORS / EXCEPTIONS). An ignored voucher produces no LINEERROR,
+    so without these a silent Tally rejection looks like success."""
+    counts: dict[str, int] = {}
+    try:
+        root = ET.fromstring(_sanitize_xml(xml_text))
+    except (ET.ParseError, ValueError):
+        return counts
+    for tag in ("CREATED", "ALTERED", "DELETED", "IGNORED", "ERRORS", "EXCEPTIONS"):
+        el = root.find(".//" + tag)
+        if el is None or not (el.text or "").strip():
+            continue
+        try:
+            counts[tag] = int(float(el.text.strip()))
+        except ValueError:
+            continue
+    return counts
+
+
 def parse_errors(xml_text: str) -> list[str]:
     errors = []
     try:

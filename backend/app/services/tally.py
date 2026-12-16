@@ -138,6 +138,12 @@ class TallyClient:
         errors = tally_xml.parse_errors(text)
         if errors:
             raise TallyError("; ".join(errors))
+        counts = tally_xml.parse_import_counts(text)
+        if counts.get("IGNORED", 0) > 0:
+            raise TallyError(
+                "Tally ignored the voucher (check voucher type, date/period, "
+                "party ledger and stock items)"
+            )
         if "memory access" in text.lower():
             raise TallyError(
                 "Tally reported a memory access error while importing; "
