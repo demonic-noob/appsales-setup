@@ -16,10 +16,14 @@ class Settings(BaseSettings):
     secret_key: str = "change-me-in-production"
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 120
-    app_env: str = "development"
+    # Secure by default: docs/CORS-* are only enabled when a deploy
+    # explicitly sets APP_ENV=development (run_local.sh does).
+    app_env: str = "production"
     trusted_proxy: bool = False
+    # Comma-separated Host allowlist for TrustedHostMiddleware; empty = off.
+    allowed_hosts: str = ""
 
-    database_url: str = "postgresql+psycopg://appsales:appsales@db:5432/appsales"
+    database_url: str = ""
 
     cors_origins: str = ""
 
@@ -27,8 +31,10 @@ class Settings(BaseSettings):
     tally_read_only: bool = False
     tally_base_url: str = "http://host.docker.internal:9000"
     tally_company: str = ""
-    tally_poll_interval_seconds: int = 10
-    tally_voucher_lookback_days: int = 30
+    # Kept small: every full sync exports this window (in 7-day chunks).
+    # A 30-day window is the classic trigger for Tally MAV crashes on
+    # large companies; already-synced older vouchers are unaffected.
+    tally_voucher_lookback_days: int = 7
     tally_max_response_bytes: int = 64 * 1024 * 1024
     tally_item_safe_fetch: bool = True
     tally_ledger_safe_fetch: bool = True
@@ -58,12 +64,17 @@ class Settings(BaseSettings):
     @field_validator("admin_password")
     @classmethod
     def _check_admin_password(cls, v: str) -> str:
-        # Only enforced when explicitly provided via env/.env (model_fields_set
-        # is handled by min length applying to the value actually used for
-        # seeding; the shipped default only seeds a fresh DB, which the
-        # installer always overrides with a prompted >=12-char password).
-        if v in _DENY_PASSWORDS:
-            raise ValueError("ADMIN_PASSWORD is a known default — set a strong one in .env")
+        if v in _DENY_PASSWORDS or len(v) < 12:
+            raise ValueError(
+                "ADMIN_PASSWORD must be at least 12 characters and not a known default"
+            )
+        return v
+
+    @field_validator("database_url")
+    @classmethod
+    def _check_database_url(cls, v: str) -> str:
+        if not (v or "").strip():
+            raise ValueError("DATABASE_URL must be set in .env (no built-in default)")
         return v
 
     @field_validator("tally_trn_field")
@@ -72,6 +83,10 @@ class Settings(BaseSettings):
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", v or ""):
             raise ValueError("TALLY_TRN_FIELD must be a plain XML field name")
         return v
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

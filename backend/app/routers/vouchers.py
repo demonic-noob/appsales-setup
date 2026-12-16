@@ -1,13 +1,13 @@
 import datetime as dt
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from .. import schemas
-from ..db import SessionLocal, get_db
+from ..db import get_db
 from ..deps import get_current_user
 from ..models import Customer, Item, OutboxItem, User, Voucher, utcnow
-from ..services import audit, sync as sync_service
+from ..services import audit
 from ..services.events import manager
 
 router = APIRouter(prefix="/vouchers", tags=["vouchers"])
@@ -17,14 +17,6 @@ def _device(request: Request) -> str:
     ip = request.client.host if request.client else "?"
     ua = (request.headers.get("user-agent") or "")[:80]
     return f"{ip} {ua}".strip()[:128]
-
-
-def _push_bg() -> None:
-    db = SessionLocal()
-    try:
-        sync_service.push_outbox(db)
-    finally:
-        db.close()
 
 
 def _normalize_lines(lines: list[dict]) -> list[dict]:
@@ -140,7 +132,6 @@ def _check_stock(db: Session, lines: list[dict]) -> None:
 def create_voucher(
     request: Request,
     body: schemas.VoucherCreate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -150,12 +141,18 @@ def create_voucher(
 
         if not _re.fullmatch(r"[A-Za-z0-9-]{8,128}", idempotency_key):
             raise HTTPException(status_code=400, detail="Invalid Idempotency-Key")
+        # Exact JSON-field match, scoped to the requesting user (never a
+        # substring scan: a key appearing in narration must not collide).
+        from sqlalchemy import func as _func
+
+        _dialect = db.bind.dialect.name if db.bind is not None else "sqlite"
+        if _dialect == "postgresql":
+            _cond = Voucher.payload["idempotency_key"].astext == idempotency_key
+        else:
+            _cond = _func.json_extract(Voucher.payload, "$.idempotency_key") == idempotency_key
         existing = (
             db.query(Voucher)
-            .filter(
-                Voucher.created_by == user.id,
-                Voucher.payload.like(f'%"{idempotency_key}"%'),
-            )
+            .filter(Voucher.created_by == user.id, _cond)
             .first()
         )
         if existing is not None:
@@ -164,8 +161,14 @@ def create_voucher(
     if idempotency_key:
         payload["idempotency_key"] = idempotency_key
     payload["created_by_name"] = user.full_name or user.username
-    lines = payload.get("lines") or []
-    total = _compute_total(body.amount, lines, body.vat_amount)
+    lines = _normalize_lines(payload.get("lines") or [])
+    payload["lines"] = lines
+    if body.vat_rate is not None and lines:
+        subtotal = sum(float(l.get("amount") or 0) for l in lines)
+        payload["vat_amount"] = round(subtotal * float(body.vat_rate) / 100.0, 2)
+    total = _compute_total(
+        body.amount, lines, payload.get("vat_amount"), body.vat_rate
+    )
 
     if body.voucher_type == "receipt" and total <= 0:
         raise HTTPException(status_code=422, detail="Receipt requires a positive amount")
@@ -200,7 +203,6 @@ def create_voucher(
     db.commit()
     db.refresh(voucher)
     manager.broadcast("voucher.created", {"voucher_id": voucher.id}, only_user=user.username, roles=("admin", "manager"))
-    background_tasks.add_task(_push_bg)
     return voucher
 
 
@@ -209,7 +211,6 @@ def update_voucher(
     request: Request,
     voucher_id: int,
     body: schemas.VoucherUpdate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -266,7 +267,6 @@ def update_voucher(
     db.commit()
     db.refresh(voucher)
     manager.broadcast("voucher.updated", {"voucher_id": voucher.id}, only_user=user.username, roles=("admin", "manager"))
-    background_tasks.add_task(_push_bg)
     return voucher
 
 
@@ -274,7 +274,6 @@ def update_voucher(
 def cancel_voucher(
     request: Request,
     voucher_id: int,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -304,7 +303,6 @@ def cancel_voucher(
     db.commit()
     db.refresh(voucher)
     manager.broadcast("voucher.cancelled", {"voucher_id": voucher.id}, only_user=user.username, roles=("admin", "manager"))
-    background_tasks.add_task(_push_bg)
     return voucher
 
 
@@ -312,7 +310,6 @@ def cancel_voucher(
 def delete_voucher(
     request: Request,
     voucher_id: int,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -341,13 +338,12 @@ def delete_voucher(
         )
         audit.log(db, user.id, "delete", voucher.id, before=before, after={"status": "deleted"}, device=_device(request))
         db.commit()
-        manager.broadcast("voucher.deleted", {"voucher_ids": [voucher_id_int]})
-        background_tasks.add_task(_push_bg)
+        manager.broadcast("voucher.deleted", {"voucher_ids": [voucher_id_int]}, only_user=user.username, roles=("admin", "manager"))
         return {"deleted": True, "id": voucher_id_int, "tally": "cancel queued"}
 
     audit.log(db, user.id, "delete", voucher.id, before=before, after=None, device=_device(request))
     db.query(OutboxItem).filter(OutboxItem.voucher_id == voucher.id).delete()
     db.delete(voucher)
     db.commit()
-    manager.broadcast("voucher.deleted", {"voucher_ids": [voucher_id_int]})
+    manager.broadcast("voucher.deleted", {"voucher_ids": [voucher_id_int]}, only_user=user.username, roles=("admin", "manager"))
     return {"deleted": True, "id": voucher_id_int}

@@ -61,7 +61,7 @@ while true; do
   ask TDL_PATH "Optional: path to your TRN/TDL file if you have one (press Enter to skip)" "${TDL_PATH:-}"
 
   if [ -z "$APP_COMPANY" ]; then echo "Company name is required — please type it again."; FORCE_ASK=1; continue; fi
-  if [ -z "$ADMIN_PASSWORD" ] || [ "${#ADMIN_PASSWORD}" -lt 8 ]; then
+  if [ -z "$ADMIN_PASSWORD" ] || [ "${#ADMIN_PASSWORD}" -lt 12 ]; then
     echo "Admin password must be at least 12 characters — please try again."
     FORCE_ASK=1; continue
   fi
@@ -175,7 +175,6 @@ SECRET_KEY=$SECRET_KEY
 TALLY_ENABLED=true
 TALLY_COMPANY=$APP_COMPANY
 TALLY_BASE_URL=$TALLY_BASE_URL
-TALLY_POLL_INTERVAL_SECONDS=120
 TALLY_SALES_LEDGER=$SALES_LEDGER
 TALLY_VAT_LEDGER=$VAT_LEDGER
 TALLY_TRN_FIELD=$TRN_FIELD

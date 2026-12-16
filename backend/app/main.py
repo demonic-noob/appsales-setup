@@ -1,10 +1,8 @@
 import asyncio
-import datetime as dt
 import time
 from collections import deque
 from contextlib import asynccontextmanager
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -18,18 +16,7 @@ from .routers import customers, items, sync as sync_router, vouchers, ws
 from .routers import audit as audit_router
 from .routers import users as users_router
 from .security import hash_password
-from .services import sync as sync_service
 from .services.events import manager
-
-scheduler = BackgroundScheduler()
-
-
-def _poll_job() -> None:
-    db = SessionLocal()
-    try:
-        sync_service.run_full_sync(db)
-    finally:
-        db.close()
 
 
 def _seed() -> None:
@@ -91,20 +78,7 @@ async def lifespan(app: FastAPI):
             )
     _seed()
     manager.set_loop(asyncio.get_running_loop())
-    if settings.tally_enabled and settings.tally_poll_interval_seconds > 0:
-        scheduler.add_job(
-            _poll_job,
-            "interval",
-            seconds=settings.tally_poll_interval_seconds,
-            id="tally_poll",
-            max_instances=1,
-            coalesce=True,
-            replace_existing=True,
-        )
-        scheduler.start()
     yield
-    if scheduler.running:
-        scheduler.shutdown(wait=False)
 
 
 _is_prod = settings.app_env == "production"
@@ -189,6 +163,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+
+if settings.allowed_host_list:
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(BodySizeMiddleware)

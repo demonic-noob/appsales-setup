@@ -357,8 +357,8 @@ def _prune_local_missing(db: Session, model, seen_names: set[str]) -> None:
     ).delete(synchronize_session="fetch")
 
 
-def pull_masters(db: Session, client: TallyClient) -> dict:
-    result = {"ledgers": 0, "items": 0, "banks": 0}
+def pull_ledgers(db: Session, client: TallyClient) -> dict:
+    result = {"ledgers": 0, "banks": 0}
     ledgers = client.get_ledgers()
     banks = 0
     ledger_guids: set[str] = set()
@@ -387,7 +387,10 @@ def pull_masters(db: Session, client: TallyClient) -> dict:
     result["ledgers"] = len(ledgers)
     result["banks"] = banks
     db.commit()
+    return result
 
+
+def pull_items(db: Session, client: TallyClient) -> dict:
     items = client.get_items()
     item_guids: set[str] = set()
     item_names: set[str] = set()
@@ -400,8 +403,13 @@ def pull_masters(db: Session, client: TallyClient) -> dict:
     db.flush()
     _prune_missing(db, Item, item_guids)
     _prune_local_missing(db, Item, item_names)
-    result["items"] = len(items)
     db.commit()
+    return {"items": len(items)}
+
+
+def pull_masters(db: Session, client: TallyClient) -> dict:
+    result = pull_ledgers(db, client)
+    result.update(pull_items(db, client))
     return result
 
 
@@ -728,7 +736,7 @@ def run_master_sync(db: Session, client: TallyClient | None = None) -> dict:
         return {"tally": "disabled"}
     client = client or TallyClient()
     try:
-        result = pull_masters(db, client)
+        result = pull_ledgers(db, client)
         _set_state(db, "last_master_sync", utcnow().isoformat())
         _set_state(db, "tally_online", "1")
         _set_state(db, "tally_last_error", "")
@@ -747,24 +755,12 @@ def run_item_sync(db: Session, client: TallyClient | None = None) -> dict:
         return {"tally": "disabled"}
     client = client or TallyClient()
     try:
-        items = client.get_items()
-        item_guids: set[str] = set()
-        item_names: set[str] = set()
-        for entry in items:
-            if entry.get("GUID"):
-                item_guids.add(str(entry["GUID"]))
-            if entry.get("NAME") or entry.get("STOCKITEMNAME"):
-                item_names.add(str(entry.get("NAME") or entry.get("STOCKITEMNAME")))
-            upsert_item(db, entry)
-        db.flush()
-        _prune_missing(db, Item, item_guids)
-        _prune_local_missing(db, Item, item_names)
-        db.commit()
+        result = pull_items(db, client)
         _set_state(db, "last_item_sync", utcnow().isoformat())
         _set_state(db, "tally_online", "1")
         _set_state(db, "tally_last_error", "")
         db.commit()
-        return {"tally": "ok", "items": len(items)}
+        return {"tally": "ok", **result}
     except Exception as exc:
         _set_state(db, "tally_online", "0")
         _set_state(db, "tally_last_error", _error_text(exc))
@@ -781,10 +777,16 @@ def run_full_sync(db: Session, client: TallyClient | None = None) -> dict:
     succeeded = 0
 
     try:
-        result.update(pull_masters(db, client))
+        result.update(pull_ledgers(db, client))
         succeeded += 1
     except Exception as exc:
-        result["masters_error"] = _error_text(exc)
+        result["ledgers_error"] = _error_text(exc)
+
+    try:
+        result.update(pull_items(db, client))
+        succeeded += 1
+    except Exception as exc:
+        result["items_error"] = _error_text(exc)
 
     try:
         result["vouchers"] = pull_vouchers(db, client)
@@ -792,15 +794,8 @@ def run_full_sync(db: Session, client: TallyClient | None = None) -> dict:
     except Exception as exc:
         result["vouchers_error"] = _error_text(exc)
 
-    try:
-        result["push"] = push_outbox(db, client=client)
-        # Only a real push confirms reachability; an empty queue or a
-        # failed push doesn't (push_outbox swallows per-entry errors).
-        push = result["push"]
-        if push.get("pushed", 0) > 0 and not push.get("failed"):
-            succeeded += 1
-    except Exception as exc:
-        result["push_error"] = _error_text(exc)
+    # Vouchers are only pushed to Tally from the explicit "Push to Tally"
+    # action (/sync/push) — a pull must never write to Tally.
 
     # Online if any Tally phase succeeded — one slow phase timing out
     # shouldn't flip the tag to Offline while Tally is clearly up.
@@ -816,9 +811,9 @@ def run_full_sync(db: Session, client: TallyClient | None = None) -> dict:
             db,
             "tally_last_error",
             str(
-                result.get("masters_error")
+                result.get("ledgers_error")
+                or result.get("items_error")
                 or result.get("vouchers_error")
-                or result.get("push_error")
                 or "Tally unreachable"
             ),
         )
