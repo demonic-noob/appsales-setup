@@ -123,7 +123,6 @@ async def lifespan(app: FastAPI):
             max_instances=1,
             coalesce=True,
             replace_existing=True,
-            next_run_time=dt.datetime.now(dt.timezone.utc),
         )
         scheduler.start()
     yield

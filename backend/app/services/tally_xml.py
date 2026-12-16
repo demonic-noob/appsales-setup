@@ -132,8 +132,11 @@ def build_ledger_export(
 def build_item_export(
     company: str, collection: str = "AppSalesItems", safe: bool = True
 ) -> str:
+    # Safe mode omits computed inventory valuation fields (CLOSINGBALANCE,
+    # CLOSINGRATE, GSTHSNNAME) which are a primary trigger for TallyPrime
+    # Memory Access Violation (MAV) crashes on StockItem collections.
     fetch = (
-        "NAME,BASEUNITS,CLOSINGBALANCE,CLOSINGRATE,GUID,MASTERID"
+        "NAME,BASEUNITS,GUID,MASTERID"
         if safe
         else "NAME,PARENT,BASEUNITS,CLOSINGBALANCE,CLOSINGRATE,GSTHSNNAME,GUID,MASTERID"
     )
@@ -165,10 +168,15 @@ def build_voucher_export(
     from_date,
     to_date=None,
     collection: str = "AppSalesVouchers",
+    light: bool = False,
 ) -> str:
+    # light=True omits ALLINVENTORYENTRIES.LIST (the heaviest field) —
+    # used when only headers/IDs are needed (post-push reconcile). The
+    # full pull still captures order numbers from inventory allocations.
     fetch = (
         "DATE,VOUCHERNUMBER,VOUCHERTYPENAME,PARTYLEDGERNAME,AMOUNT,"
-        "MASTERID,ALTERID,GUID,NARRATION,ALLINVENTORYENTRIES.LIST"
+        "MASTERID,ALTERID,GUID,NARRATION,REFERENCE"
+        + ("" if light else ",ALLINVENTORYENTRIES.LIST")
     )
     return _collection_export_envelope(
         collection,

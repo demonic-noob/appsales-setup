@@ -1,4 +1,6 @@
 import datetime as dt
+import threading
+from functools import wraps
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -8,6 +10,26 @@ from ..models import Bank, Customer, Item, OutboxItem, SyncState, User, Voucher,
 from .events import manager
 from .tally import TallyClient, TallyError
 from .tally_xml import INTERNAL_VCHTYPE
+
+# Single-flight: only one sync operation (full/master/item/push) may run
+# at a time, whatever triggered it (scheduler, BackgroundTasks after a
+# voucher write, or a manual API call). Interleaved syncs overlapping on
+# Tally are what provoke its memory-access crashes. RLock so run_full_sync
+# may call the also-wrapped push_outbox on the same thread.
+_SYNC_LOCK = threading.RLock()
+
+
+def _single_flight(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not _SYNC_LOCK.acquire(blocking=False):
+            return {"tally": "busy", "skipped": True, "pushed": 0, "failed": 0}
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _SYNC_LOCK.release()
+
+    return wrapper
 
 
 def _to_float(value) -> float:
@@ -282,7 +304,9 @@ def upsert_voucher(db: Session, data: dict) -> Voucher | None:
     voucher.party_name = str(data.get("PARTYLEDGERNAME") or voucher.party_name or "").strip()
     voucher.amount = abs(_to_float(data.get("AMOUNT")))
     voucher.voucher_number = number or voucher.voucher_number
-    order_no = _extract_order_no(data)
+    order_no = _extract_order_no(data) or (
+        str(data["REFERENCE"]).strip() if vtype == "sales_order" and data.get("REFERENCE") else None
+    )
     if order_no:
         payload = dict(voucher.payload or {})
         payload["order_no"] = order_no
@@ -385,7 +409,9 @@ def pull_vouchers(db: Session, client: TallyClient, lookback_days: int | None = 
     days = lookback_days or settings.tally_voucher_lookback_days
     to_date = dt.date.today()
     from_date = to_date - dt.timedelta(days=days)
-    vouchers = client.get_vouchers(from_date, to_date)
+    # Use light=True (omit ALLINVENTORYENTRIES.LIST) to prevent TallyPrime
+    # Memory Access Violation crashes on large voucher exports.
+    vouchers = client.get_vouchers(from_date, to_date, light=True)
 
     seen_ids: set[int] = set()
     for entry in vouchers:
@@ -412,7 +438,9 @@ def pull_vouchers(db: Session, client: TallyClient, lookback_days: int | None = 
         deleted_ids.append(voucher.id)
     db.commit()
     if deleted_ids:
-        manager.broadcast("voucher.deleted", {"voucher_ids": deleted_ids})
+        manager.broadcast(
+            "voucher.deleted", {"voucher_ids": deleted_ids}, roles=("admin", "manager")
+        )
     return len(vouchers)
 
 
@@ -500,9 +528,14 @@ def _reconcile_after_push(db: Session, client: TallyClient, voucher: Voucher) ->
     if voucher.tally_master_id:
         return
     try:
+        # Light export (headers only, no inventory entries): this runs
+        # after EVERY push, so keep it cheap — full inventory data is
+        # what blows up Tally's memory. Order numbers from inventory
+        # allocations are filled in by the next full voucher pull.
         candidates = client.get_vouchers(
             voucher.date - dt.timedelta(days=2),
             voucher.date + dt.timedelta(days=2),
+            light=True,
         )
     except Exception:
         return
@@ -556,6 +589,7 @@ def _next_order_number(db: Session) -> int:
     return highest + 1
 
 
+@_single_flight
 def push_outbox(db: Session, limit: int = 50, client: TallyClient | None = None) -> dict:
     if not settings.tally_enabled:
         return {"pushed": 0, "failed": 0, "skipped": True}
@@ -665,6 +699,7 @@ def push_outbox(db: Session, limit: int = 50, client: TallyClient | None = None)
     return {"pushed": pushed, "failed": failed, "skipped": False}
 
 
+@_single_flight
 def run_push_only(db: Session, client: TallyClient | None = None) -> dict:
     if not settings.tally_enabled:
         return {"tally": "disabled", "pushed": 0, "failed": 0}
@@ -687,6 +722,7 @@ def run_push_only(db: Session, client: TallyClient | None = None) -> dict:
         return {"tally": "error", "error": _error_text(exc)}
 
 
+@_single_flight
 def run_master_sync(db: Session, client: TallyClient | None = None) -> dict:
     if not settings.tally_enabled:
         return {"tally": "disabled"}
@@ -705,6 +741,7 @@ def run_master_sync(db: Session, client: TallyClient | None = None) -> dict:
         return {"tally": "error", "error": _error_text(exc)}
 
 
+@_single_flight
 def run_item_sync(db: Session, client: TallyClient | None = None) -> dict:
     if not settings.tally_enabled:
         return {"tally": "disabled"}
@@ -735,6 +772,7 @@ def run_item_sync(db: Session, client: TallyClient | None = None) -> dict:
         return {"tally": "error", "error": _error_text(exc)}
 
 
+@_single_flight
 def run_full_sync(db: Session, client: TallyClient | None = None) -> dict:
     if not settings.tally_enabled:
         return {"tally": "disabled"}
