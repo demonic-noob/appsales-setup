@@ -21,7 +21,10 @@ function Start-Backend {
         "--app-dir", $BackendDir,
         "--host", "0.0.0.0", "--port", "$Port"
     )
-    Start-Process $Py -ArgumentList $argList -WorkingDirectory $Root `
+    # pythonw.exe = windowless launch (no black console). Falls back to python.exe.
+    $PyW = Join-Path (Split-Path $Py) "pythonw.exe"
+    $launchExe = if (Test-Path $PyW) { $PyW } else { $Py }
+    Start-Process $launchExe -ArgumentList $argList -WorkingDirectory $Root `
         -RedirectStandardOutput $logOut -RedirectStandardError $logErr
     for ($i = 0; $i -lt 15; $i++) {
         Start-Sleep -Seconds 1
