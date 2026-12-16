@@ -1,4 +1,6 @@
 import datetime as dt
+import os
+import tempfile
 import threading
 import time
 
@@ -48,6 +50,47 @@ def _note_call_end(text: str = "") -> None:
             _mav_until = _last_call_end + _MAV_COOLDOWN_SECONDS
 
 
+def _acquire_file_lock():
+    """Cross-process lock: even two backend processes on the same machine
+    must not talk to Tally at the same time (overlapping requests are a
+    classic memory-access-violation trigger)."""
+    path = os.path.join(tempfile.gettempdir(), "appsales-tally.lock")
+    handle = open(path, "a+b")
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    return handle
+                except OSError:
+                    time.sleep(0.1)
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        return handle
+    except BaseException:
+        handle.close()
+        raise
+
+
+def _release_file_lock(handle) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
 class TallyError(Exception):
     pass
 
@@ -85,14 +128,18 @@ class TallyClient:
                 "TALLY_COMPANY is empty; set it to the company name loaded in Tally"
             )
         with _TALLY_LOCK:
-            _pace_and_check_breaker()
+            file_lock = _acquire_file_lock()
             try:
-                text = self._post_locked(xml)
-            except Exception:
-                _note_call_end()
-                raise
-            _note_call_end(text)
-            return text
+                _pace_and_check_breaker()
+                try:
+                    text = self._post_locked(xml)
+                except Exception:
+                    _note_call_end()
+                    raise
+                _note_call_end(text)
+                return text
+            finally:
+                _release_file_lock(file_lock)
 
     def _post_locked(self, xml: str) -> str:
         try:
@@ -109,14 +156,24 @@ class TallyClient:
                     response.raise_for_status()
                     chunks: list[bytes] = []
                     size = 0
+                    too_large = False
                     for chunk in response.iter_bytes():
                         size += len(chunk)
                         if size > settings.tally_max_response_bytes:
-                            raise TallyError(
-                                "Tally response too large; reduce the number of "
-                                "stock items or raise TALLY_MAX_RESPONSE_BYTES"
-                            )
-                        chunks.append(chunk)
+                            # Keep draining so Tally finishes writing and
+                            # closes the request cleanly (aborting mid-
+                            # response can crash its HTTP server), but stop
+                            # buffering. Raise once the stream is done.
+                            too_large = True
+                            chunks.clear()
+                            continue
+                        if not too_large:
+                            chunks.append(chunk)
+                    if too_large:
+                        raise TallyError(
+                            "Tally response too large; reduce the number of "
+                            "stock items or raise TALLY_MAX_RESPONSE_BYTES"
+                        )
                     return b"".join(chunks).decode("utf-8", "replace")
         except httpx.HTTPError as exc:
             raise TallyError(f"Tally request failed: {exc}") from exc
