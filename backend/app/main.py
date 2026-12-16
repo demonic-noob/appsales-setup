@@ -76,23 +76,23 @@ def _seed() -> None:
             db.add(
                 CompanyProfile(
                     id=1,
-                    name="Soft Tech Middle East LLC",
-                    address="Unique Business Centre, Al Nahda Street, Al Qusais, Dubai, UAE, P.O Box: 98904",
-                    trn="100318715800003",
-                    email="Sales@softtech.Me",
-                    website="Www.Softtech.Me",
-                    phones="055 8 403588, 056 4126251, 050 2826318",
+                    name="Demo Company LLC",
+                    address="",
+                    trn="",
+                    email="",
+                    website="",
+                    phones="",
                     bank_beneficiary="",
                     bank_account_no="",
                     bank_name="",
                     bank_swift="",
                     bank_iban="",
-                    cheque_favour="Soft Tech Middle East LLC",
+                    cheque_favour="Demo Company LLC",
                     declaration=(
                         "We declare that this invoice shows the actual price of the "
                         "goods described and that all particulars are true and correct."
                     ),
-                    signatory="For Soft Tech Middle East LLC",
+                    signatory="For Demo Company LLC",
                 )
             )
         db.commit()
