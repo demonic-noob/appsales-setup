@@ -3,6 +3,7 @@
 # Downloads the setup zip, verifies its checksum (when SHA256SUMS is
 # published next to it), extracts it, and runs the installer.
 # Override source/target with $env:APPSALES_ZIP_URL / $env:APPSALES_HOME.
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
 $ZipUrl = if ($env:APPSALES_ZIP_URL) { $env:APPSALES_ZIP_URL } else { "https://github.com/demonic-noob/appsales-setup/releases/latest/download/AppSales-Setup.zip" }
 $Target = if ($env:APPSALES_HOME) { $env:APPSALES_HOME } else { "C:\AppSales" }
 try {
@@ -45,4 +46,4 @@ try {
 } finally { $zip.Dispose() }
 Expand-Archive -Path $TmpZip -DestinationPath $Target -Force
 Write-Host "Starting setup..."
-& (Join-Path $Target "deploy\install.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Target "deploy\install.ps1")
