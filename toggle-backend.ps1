@@ -19,7 +19,7 @@ function Start-Backend {
     $argList = @(
         "-m", "uvicorn", "app.main:app",
         "--app-dir", $BackendDir,
-        "--host", "0.0.0.0", "--port", "$Port"
+        "--host", "127.0.0.1", "--port", "$Port"
     )
     # pythonw.exe = windowless launch (no black console). Falls back to python.exe.
     $PyW = Join-Path (Split-Path $Py) "pythonw.exe"
