@@ -232,7 +232,7 @@ $RunnerBat = Join-Path $Root "run-backend.bat"
 @echo off
 cd /d "%~dp0"
 start "AppSales Backend" /min "%~dp0.venv\Scripts\python.exe" -m uvicorn app.main:app --app-dir backend --host $BindHost --port 8010
-'@ | Set-Content -Encoding ascii $RunnerBat
+"@ | Set-Content -Encoding ascii $RunnerBat
 if ($DryRun) {
     Write-Host "[dry-run] would create Desktop shortcut 'AppSales Backend' -> run-backend.bat (background)"
 } else {
