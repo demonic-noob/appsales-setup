@@ -14,16 +14,23 @@ function Get-BackendPid {
 }
 
 function Start-Backend {
-    $log = Join-Path $Root "backend.log"
-    $cmd = "& '$Py' -m uvicorn app.main:app --app-dir '$BackendDir' --host 0.0.0.0 --port $Port *>&1 | Tee-Object -FilePath '$log'"
-    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $cmd)
-    Start-Process powershell -ArgumentList $argList -WorkingDirectory $Root -WindowStyle Minimized
-    Start-Sleep -Seconds 2
-    if (Get-BackendPid) {
-        Write-Host "Backend started (port $Port)."
-    } else {
-        Write-Host "Backend did not start - read backend.log in this folder for the error."
+    $logOut = Join-Path $Root "backend.log"
+    $logErr = Join-Path $Root "backend.err.log"
+    $argList = @(
+        "-m", "uvicorn", "app.main:app",
+        "--app-dir", $BackendDir,
+        "--host", "0.0.0.0", "--port", "$Port"
+    )
+    Start-Process $Py -ArgumentList $argList -WorkingDirectory $Root `
+        -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+    for ($i = 0; $i -lt 15; $i++) {
+        Start-Sleep -Seconds 1
+        if (Get-BackendPid) {
+            Write-Host "Backend started (port $Port)."
+            return
+        }
     }
+    Write-Host "Backend did not start - read backend.log / backend.err.log in this folder for the error."
 }
 
 while ($true) {
