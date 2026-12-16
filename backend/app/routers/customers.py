@@ -9,6 +9,10 @@ from ..deps import get_current_user
 from ..models import Customer, User
 from ..services.tally import TallyClient
 
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 router = APIRouter(prefix="/customers", tags=["customers"])
 
 
@@ -33,7 +37,7 @@ def list_customers(
 ):
     query = db.query(Customer)
     if q:
-        query = query.filter(Customer.name.ilike(f"%{q}%"))
+        query = query.filter(Customer.name.ilike(f"%{_escape_like(q)}%", escape="\\"))
     return query.order_by(Customer.name).limit(5000).all()
 
 
@@ -60,7 +64,7 @@ def update_customer(
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     changes = body.model_dump(exclude_unset=True)
-    restricted = {"salesman", "name"} & set(changes)
+    restricted = {"salesman", "name", "gstin"} & set(changes)
     if restricted and user.role not in ("admin", "manager"):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
     for field, value in changes.items():

@@ -24,7 +24,7 @@ class UserOut(BaseModel):
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=8, max_length=72)
+    password: str = Field(min_length=12, max_length=72)
     full_name: str = ""
     role: Literal["admin", "manager", "salesman"] = "salesman"
     tally_salesman_name: str | None = None
@@ -35,12 +35,12 @@ class UserUpdate(BaseModel):
     role: Literal["admin", "manager", "salesman"] | None = None
     tally_salesman_name: str | None = None
     is_active: bool | None = None
-    password: str | None = Field(default=None, min_length=8, max_length=72)
+    password: str | None = Field(default=None, min_length=12, max_length=72)
 
 
 class PasswordChange(BaseModel):
     current_password: str
-    new_password: str = Field(min_length=8, max_length=72)
+    new_password: str = Field(min_length=12, max_length=72)
 
 
 class AuditOut(BaseModel):

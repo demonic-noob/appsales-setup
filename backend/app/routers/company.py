@@ -25,7 +25,15 @@ def get_company(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return _get_or_create(db)
+    profile = _get_or_create(db)
+    if user.role != "salesman":
+        return profile
+    # Salesmen get a print-safe subset: never the company's bank coordinates.
+    data = {
+        field: ("" if field.startswith("bank_") else getattr(profile, field))
+        for field in schemas.CompanyProfileOut.model_fields
+    }
+    return schemas.CompanyProfileOut(**data)
 
 
 @router.get("/setup-status")

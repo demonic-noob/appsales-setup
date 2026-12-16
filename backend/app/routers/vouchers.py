@@ -1,6 +1,6 @@
 import datetime as dt
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from .. import schemas
@@ -119,8 +119,19 @@ def create_voucher(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
+    if idempotency_key:
+        existing = (
+            db.query(Voucher)
+            .filter(Voucher.payload.like(f'%"{idempotency_key}"%'))
+            .first()
+        )
+        if existing is not None:
+            return existing
     payload = body.model_dump(mode="json")
+    if idempotency_key:
+        payload["idempotency_key"] = idempotency_key
     payload["created_by_name"] = user.full_name or user.username
     lines = payload.get("lines") or []
     total = _compute_total(body.amount, lines, body.vat_amount)

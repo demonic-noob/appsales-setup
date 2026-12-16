@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
-from jose import JWTError
+from ..security import JWTError
 
 from ..db import SessionLocal
 from ..models import User

@@ -55,7 +55,11 @@ def status(db: Session = Depends(get_db), user: User = Depends(get_current_user)
     return schemas.SyncStatus(
         tally_enabled=settings.tally_enabled,
         tally_online=online,
-        last_error=(error_state.value or None) if error_state else None,
+        last_error=(
+            None
+            if user.role == "salesman"
+            else ((error_state.value or None) if error_state else None)
+        ),
         last_full_sync=state.value if state else None,
         last_master_sync=masters_state.value if masters_state else None,
         last_item_sync=items_state.value if items_state else None,
@@ -69,7 +73,7 @@ def sync_items(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "manager", "salesman")),
 ):
-    _push_rate_check("items:" + user.username)
+    _rate_check("items:" + user.username, limit=10)
     return sync_service.run_item_sync(db)
 
 
@@ -78,18 +82,19 @@ def sync_masters(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "manager")),
 ):
+    _rate_check("masters:" + user.username, limit=5)
     return sync_service.run_master_sync(db)
 
 
 _push_hits: dict[str, deque] = {}
 
 
-def _push_rate_check(username: str) -> None:
+def _rate_check(username: str, limit: int = 10) -> None:
     now = time.monotonic()
     bucket = _push_hits.setdefault(username, deque())
     while bucket and now - bucket[0] > 60:
         bucket.popleft()
-    if len(bucket) >= 10:
+    if len(bucket) >= limit:
         raise HTTPException(status_code=429, detail="Too many push requests. Slow down.")
     bucket.append(now)
 
@@ -99,6 +104,7 @@ def run_sync(
     background_tasks: BackgroundTasks,
     user: User = Depends(require_roles("admin", "manager")),
 ):
+    _rate_check("run:" + user.username, limit=5)
     background_tasks.add_task(_run_bg)
     return {"status": "started"}
 
@@ -108,5 +114,5 @@ def push(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("admin", "manager", "salesman")),
 ):
-    _push_rate_check(user.username)
+    _rate_check(user.username)
     return sync_service.run_push_only(db)

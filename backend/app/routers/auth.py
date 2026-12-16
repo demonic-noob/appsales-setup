@@ -28,7 +28,8 @@ _attempts: dict[str, dict] = {}
 
 
 def _key(request: Request, username: str) -> str:
-    return username.strip().lower()
+    client = request.client.host if request.client else "unknown"
+    return f"{client}:{username.strip().lower()}"
 
 
 def _check_locked(key: str) -> None:
@@ -49,6 +50,9 @@ def _record_failure(key: str) -> None:
     if rec["count"] >= _MAX_FAILS:
         rec["locked_until"] = now + _LOCK_SECONDS
     _attempts[key] = rec
+    if len(_attempts) > 10000:
+        for stale in [k for k, v in _attempts.items() if v["locked_until"] <= now and now - v["first"] > _WINDOW_SECONDS]:
+            _attempts.pop(stale, None)
 
 
 @router.post("/login", response_model=schemas.Token)
@@ -59,6 +63,12 @@ def login(
 ):
     key = _key(request, form.username)
     _check_locked(key)
+    if len(form.password.encode("utf-8")) > 72:
+        _record_failure(key)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+        )
     user = db.query(User).filter(User.username == form.username).first()
     # Always run a verify (dummy hash for unknown users) so response
     # timing does not reveal whether the username exists.

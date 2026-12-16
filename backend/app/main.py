@@ -102,11 +102,6 @@ def _seed() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.secret_key == "change-me-in-production":
-        raise RuntimeError(
-            "SECRET_KEY is the well-known default value — refusing to start. "
-            "Set a long random SECRET_KEY in .env (the installer does this for you)."
-        )
     Base.metadata.create_all(bind=engine)
     # Lightweight migration for existing databases (no Alembic in this app).
     from sqlalchemy import inspect, text
@@ -169,13 +164,43 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+if _is_prod and settings.cors_origin_list == ["*"]:
+    raise RuntimeError("CORS_ORIGINS=* is not allowed in production")
+
+class BodySizeMiddleware(BaseHTTPMiddleware):
+    """Reject request bodies over 1 MB before handlers parse them."""
+
+    async def dispatch(self, request: Request, call_next):
+        length = request.headers.get("content-length")
+        if length is not None:
+            try:
+                if int(length) > 1_000_000:
+                    return JSONResponse({"detail": "Request too large"}, status_code=413)
+            except ValueError:
+                pass
+        return await call_next(request)
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(BodySizeMiddleware)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(auth.router)
@@ -192,8 +217,5 @@ app.include_router(ws.router)
 
 @app.get("/health", tags=["health"])
 def health():
-    return {
-        "status": "ok",
-        "tally_enabled": settings.tally_enabled,
-        "tally_read_only": settings.tally_read_only,
-    }
+    # Minimal public response — deployment details stay behind auth.
+    return {"status": "ok"}

@@ -93,7 +93,10 @@ def _get_state(db: Session, key: str) -> str | None:
 
 
 def _error_text(exc: Exception) -> str:
-    return str(exc)[:1000] or exc.__class__.__name__
+    import logging
+
+    logging.getLogger(__name__).warning("sync error", exc_info=exc)
+    return "Tally sync failed; see server logs"
 
 
 def upsert_customer(db: Session, data: dict) -> None:

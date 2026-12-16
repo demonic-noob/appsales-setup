@@ -1,6 +1,7 @@
 import datetime as dt
 
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 
@@ -54,6 +55,8 @@ def create_ws_ticket(subject: str, token_version: int = 0) -> str:
 
 def decode_token_details(token: str) -> tuple[str, int]:
     payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
+    if payload.get("purpose") == "ws":
+        raise JWTError("ws ticket cannot be used as an access token")
     subject = payload.get("sub")
     if not subject:
         raise JWTError("missing subject")

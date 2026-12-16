@@ -6,6 +6,10 @@ from ..db import get_db
 from ..deps import get_current_user
 from ..models import Item, User
 
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 router = APIRouter(prefix="/items", tags=["items"])
 
 
@@ -17,5 +21,5 @@ def list_items(
 ):
     query = db.query(Item)
     if q:
-        query = query.filter(Item.name.ilike(f"%{q}%"))
+        query = query.filter(Item.name.ilike(f"%{_escape_like(q)}%", escape="\\"))
     return query.order_by(Item.name).limit(5000).all()

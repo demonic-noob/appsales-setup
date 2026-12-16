@@ -9,7 +9,7 @@ Run standalone:  python tools/mock_tally.py --port 9000
 import argparse
 import datetime as dt
 import threading
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 
@@ -142,10 +142,13 @@ def make_handler(store: Store):
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
+            if length > 10 * 1024 * 1024:
+                self._reply("<ENVELOPE><BODY><RESPONSE><LINEERROR>Too large</LINEERROR></RESPONSE></BODY></ENVELOPE>", status=413)
+                return
             body = self.rfile.read(length).decode("utf-8", "ignore")
             try:
                 root = ET.fromstring(body)
-            except ET.ParseError:
+            except Exception:
                 self._reply("<ENVELOPE><BODY><RESPONSE><LINEERROR>Bad XML</LINEERROR></RESPONSE></BODY></ENVELOPE>")
                 return
             request = (root.findtext(".//TALLYREQUEST") or "").strip()
@@ -157,9 +160,9 @@ def make_handler(store: Store):
                 response = "<ENVELOPE><BODY><DATA></DATA></BODY></ENVELOPE>"
             self._reply(response)
 
-        def _reply(self, text: str) -> None:
+        def _reply(self, text: str, status: int = 200) -> None:
             data = text.encode("utf-8")
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("Content-Type", "text/xml; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()

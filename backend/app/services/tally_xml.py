@@ -25,7 +25,9 @@ OBJECT_TAGS = {"LEDGER", "STOCKITEM", "VOUCHER", "GROUP"}
 
 
 def _esc(value) -> str:
-    return escape(str(value))
+    # Escape quotes too: values are interpolated into XML attributes
+    # (NAME="...", VCHTYPE="...", P="...") as well as element text.
+    return escape(str(value), {'"': "&quot;", "'": "&apos;"})
 
 
 def _fmt_date(value) -> str:
