@@ -178,7 +178,7 @@ class TallyClient:
         self,
         from_date: dt.date,
         to_date: dt.date | None = None,
-        light: bool = False,
+        light: bool = True,
     ) -> list[dict]:
         # Chunk long ranges into 7-day windows: one giant export (e.g. 30
         # days incl. ALLINVENTORYENTRIES.LIST) can exhaust Tally's memory

@@ -168,11 +168,11 @@ def build_voucher_export(
     from_date,
     to_date=None,
     collection: str = "AppSalesVouchers",
-    light: bool = False,
+    light: bool = True,
 ) -> str:
-    # light=True omits ALLINVENTORYENTRIES.LIST (the heaviest field) —
-    # used when only headers/IDs are needed (post-push reconcile). The
-    # full pull still captures order numbers from inventory allocations.
+    # light=True (the default) omits ALLINVENTORYENTRIES.LIST (the heaviest
+    # field) to keep Tally's per-request memory bounded. The full pull still
+    # captures order numbers from REFERENCE / inventory allocations.
     fetch = (
         "DATE,VOUCHERNUMBER,VOUCHERTYPENAME,PARTYLEDGERNAME,AMOUNT,"
         "MASTERID,ALTERID,GUID,NARRATION,REFERENCE"
