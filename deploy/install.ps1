@@ -212,11 +212,12 @@ if ($DryRun) {
     try {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut("$env:USERPROFILE\Desktop\AppSales Backend.lnk")
-        $shortcut.TargetPath = $RunnerBat
+        $shortcut.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$Root\toggle-backend.ps1`""
         $shortcut.WorkingDirectory = $Root
-        $shortcut.Description = "Start AppSales Backend (background)"
+        $shortcut.Description = "AppSales Backend: start / restart / stop"
         $shortcut.Save()
-        Write-Host "Desktop shortcut created: 'AppSales Backend' - double-click anytime to start in background."
+        Write-Host "Desktop shortcut created: 'AppSales Backend' - double-click to start, restart, or stop."
         $startupShortcut = $shell.CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\AppSales Backend.lnk")
         $startupShortcut.TargetPath = $RunnerBat
         $startupShortcut.WorkingDirectory = $Root

@@ -215,14 +215,14 @@ if [ -d "$HOME/Desktop" ]; then
 [Desktop Entry]
 Type=Application
 Name=AppSales Backend
-Comment=Start AppSales backend in background
-Exec=$ROOT/run-backend.sh
+Comment=Start, restart or stop the AppSales backend
+Exec=$ROOT/toggle-backend.sh
 Icon=utilities-terminal
-Terminal=false
+Terminal=true
 Categories=Utility;
 EOF
   chmod +x "$HOME/Desktop/AppSales Backend.desktop"
-  echo "Desktop shortcut created: 'AppSales Backend' (double-click to start in background)"
+  echo "Desktop shortcut created: 'AppSales Backend' (double-click to start, restart, or stop)"
 else
   echo "No Desktop folder found — start anytime with ./run-backend.sh"
 fi
