@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 120
     app_env: str = "development"
+    trusted_proxy: bool = False
 
     database_url: str = "postgresql+psycopg://appsales:appsales@db:5432/appsales"
 

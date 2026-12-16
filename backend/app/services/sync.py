@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import Bank, Customer, Item, OutboxItem, SyncState, Voucher, utcnow
+from ..models import Bank, Customer, Item, OutboxItem, SyncState, User, Voucher, utcnow
 from .events import manager
 from .tally import TallyClient, TallyError
 from .tally_xml import INTERNAL_VCHTYPE
@@ -655,7 +655,13 @@ def push_outbox(db: Session, limit: int = 50, client: TallyClient | None = None)
         voucher.updated_at = utcnow()
         db.commit()
         event = "voucher.synced" if entry.status == "done" else "voucher.failed"
-        manager.broadcast(event, {"voucher_id": voucher.id})
+        creator = db.get(User, voucher.created_by) if voucher.created_by else None
+        manager.broadcast(
+            event,
+            {"voucher_id": voucher.id},
+            only_user=creator.username if creator else None,
+            roles=("admin", "manager"),
+        )
     return {"pushed": pushed, "failed": failed, "skipped": False}
 
 
@@ -786,5 +792,5 @@ def run_full_sync(db: Session, client: TallyClient | None = None) -> dict:
             "tally.online" if reachable else "tally.offline",
             {"online": reachable},
         )
-    manager.broadcast("sync.completed", result)
+    manager.broadcast("sync.completed", result, roles=("admin", "manager"))
     return result

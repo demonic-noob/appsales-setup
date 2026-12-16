@@ -82,11 +82,11 @@ def _seed() -> None:
                     email="Sales@softtech.Me",
                     website="Www.Softtech.Me",
                     phones="055 8 403588, 056 4126251, 050 2826318",
-                    bank_beneficiary="SOFT TECH MIDDLE EAST LLC",
-                    bank_account_no="000 33300 780 61",
-                    bank_name="RAK Bank (UAE)",
-                    bank_swift="NRAKAEAK",
-                    bank_iban="AE510400000003330078061",
+                    bank_beneficiary="",
+                    bank_account_no="",
+                    bank_name="",
+                    bank_swift="",
+                    bank_iban="",
                     cheque_favour="Soft Tech Middle East LLC",
                     declaration=(
                         "We declare that this invoice shows the actual price of the "
@@ -151,7 +151,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
-        key = request.client.host if request.client else "unknown"
+        if settings.trusted_proxy and request.headers.get("CF-Connecting-IP"):
+            key = request.headers["CF-Connecting-IP"]
+        else:
+            key = request.client.host if request.client else "unknown"
         now = time.monotonic()
         bucket = self._hits.setdefault(key, deque())
         while bucket and now - bucket[0] > 60:
@@ -161,24 +164,43 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 {"detail": "Too many requests. Slow down."}, status_code=429
             )
         bucket.append(now)
+        if len(self._hits) > 10000:
+            for stale in [k for k, v in self._hits.items() if not v or now - v[-1] > 60]:
+                self._hits.pop(stale, None)
         return await call_next(request)
 
 
 if _is_prod and settings.cors_origin_list == ["*"]:
     raise RuntimeError("CORS_ORIGINS=* is not allowed in production")
 
-class BodySizeMiddleware(BaseHTTPMiddleware):
-    """Reject request bodies over 1 MB before handlers parse them."""
+class BodySizeMiddleware:
+    """Pure-ASGI body cap: counts streamed bytes (chunked-safe), 413 over 1 MB."""
 
-    async def dispatch(self, request: Request, call_next):
-        length = request.headers.get("content-length")
-        if length is not None:
-            try:
-                if int(length) > 1_000_000:
-                    return JSONResponse({"detail": "Request too large"}, status_code=413)
-            except ValueError:
-                pass
-        return await call_next(request)
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") not in ("POST", "PUT", "PATCH"):
+            await self.app(scope, receive, send)
+            return
+        body = b""
+        while True:
+            message = await receive()
+            if message["type"] == "http.request":
+                body += message.get("body", b"")
+                if len(body) > 1_000_000:
+                    response = JSONResponse({"detail": "Request too large"}, status_code=413)
+                    await response(scope, receive, send)
+                    return
+                if not message.get("more_body", False):
+                    break
+            else:
+                break
+
+        async def replay():
+            return {"type": "http.request", "body": body}
+
+        await self.app(scope, replay, send)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

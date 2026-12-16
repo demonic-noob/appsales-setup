@@ -29,8 +29,11 @@ def get_current_user(
 
 
 def require_roles(*roles: str):
+    if not roles:
+        raise RuntimeError("require_roles() needs at least one role (fail-closed)")
+
     def dependency(user: User = Depends(get_current_user)) -> User:
-        if roles and user.role not in roles:
+        if user.role not in roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
             )

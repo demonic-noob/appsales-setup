@@ -1,6 +1,6 @@
 import datetime as dt
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from .. import schemas
@@ -13,6 +13,12 @@ from ..services.events import manager
 router = APIRouter(prefix="/vouchers", tags=["vouchers"])
 
 
+def _device(request: Request) -> str:
+    ip = request.client.host if request.client else "?"
+    ua = (request.headers.get("user-agent") or "")[:80]
+    return f"{ip} {ua}".strip()[:128]
+
+
 def _push_bg() -> None:
     db = SessionLocal()
     try:
@@ -21,20 +27,37 @@ def _push_bg() -> None:
         db.close()
 
 
+def _normalize_lines(lines: list[dict]) -> list[dict]:
+    """Overwrite every line amount with qty*rate (client amounts are
+    never trusted for accounting totals)."""
+    normalized = []
+    for line in lines or []:
+        entry = dict(line)
+        entry["amount"] = float(entry.get("quantity", 0) or 0) * float(
+            entry.get("rate", 0) or 0
+        )
+        normalized.append(entry)
+    return normalized
+
+
 def _compute_total(
-    amount: float | None, lines: list[dict], vat_amount: float | None = None
+    amount: float | None,
+    lines: list[dict],
+    vat_amount: float | None = None,
+    vat_rate: float | None = None,
 ) -> float:
     if lines:
-        # Server-side authoritative total: recomputed from lines (+VAT),
-        # never trusting a client-supplied amount for line vouchers.
-        total = 0.0
-        for line in lines:
-            line_amount = line.get("amount")
-            if line_amount is not None:
-                total += float(line_amount)
-            else:
-                total += float(line.get("quantity", 0)) * float(line.get("rate", 0))
-        return total + float(vat_amount or 0)
+        # Server-side authoritative total: qty*rate per line (+VAT),
+        # never trusting client-supplied line amounts or voucher amount.
+        subtotal = sum(
+            float(line.get("quantity", 0) or 0) * float(line.get("rate", 0) or 0)
+            for line in lines
+        )
+        if vat_rate is not None:
+            vat = round(subtotal * float(vat_rate) / 100.0, 2)
+        else:
+            vat = float(vat_amount or 0)
+        return subtotal + vat
     return float(amount or 0)
 
 
@@ -115,6 +138,7 @@ def _check_stock(db: Session, lines: list[dict]) -> None:
 
 @router.post("", response_model=schemas.VoucherOut, status_code=201)
 def create_voucher(
+    request: Request,
     body: schemas.VoucherCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -122,9 +146,16 @@ def create_voucher(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     if idempotency_key:
+        import re as _re
+
+        if not _re.fullmatch(r"[A-Za-z0-9-]{8,128}", idempotency_key):
+            raise HTTPException(status_code=400, detail="Invalid Idempotency-Key")
         existing = (
             db.query(Voucher)
-            .filter(Voucher.payload.like(f'%"{idempotency_key}"%'))
+            .filter(
+                Voucher.created_by == user.id,
+                Voucher.payload.like(f'%"{idempotency_key}"%'),
+            )
             .first()
         )
         if existing is not None:
@@ -165,16 +196,17 @@ def create_voucher(
             status="pending",
         )
     )
-    audit.log(db, user.id, "create", voucher.id, before=None, after=payload)
+    audit.log(db, user.id, "create", voucher.id, before=None, after=payload, device=_device(request))
     db.commit()
     db.refresh(voucher)
-    manager.broadcast("voucher.created", {"voucher_id": voucher.id})
+    manager.broadcast("voucher.created", {"voucher_id": voucher.id}, only_user=user.username, roles=("admin", "manager"))
     background_tasks.add_task(_push_bg)
     return voucher
 
 
 @router.patch("/{voucher_id}", response_model=schemas.VoucherOut)
 def update_voucher(
+    request: Request,
     voucher_id: int,
     body: schemas.VoucherUpdate,
     background_tasks: BackgroundTasks,
@@ -196,9 +228,13 @@ def update_voucher(
         # Unchanged payload (e.g. the app retrying an already-synced
         # voucher): return as-is instead of re-queueing a duplicate push.
         return voucher
-    _check_stock(db, merged.get("lines") or [])
-    lines = merged.get("lines") or []
-    total = _compute_total(merged.get("amount"), lines, merged.get("vat_amount"))
+    lines = _normalize_lines(merged.get("lines") or [])
+    merged["lines"] = lines
+    _check_stock(db, lines)
+    if merged.get("vat_rate") is not None and lines:
+        subtotal = sum(float(l.get("amount") or 0) for l in lines)
+        merged["vat_amount"] = round(subtotal * float(merged["vat_rate"]) / 100.0, 2)
+    total = _compute_total(merged.get("amount"), lines, merged.get("vat_amount"), merged.get("vat_rate"))
 
     voucher.payload = merged
     voucher.voucher_type = merged.get("voucher_type", voucher.voucher_type)
@@ -226,16 +262,17 @@ def update_voucher(
             status="pending",
         )
     )
-    audit.log(db, user.id, "update", voucher.id, before=before, after=merged)
+    audit.log(db, user.id, "update", voucher.id, before=before, after=merged, device=_device(request))
     db.commit()
     db.refresh(voucher)
-    manager.broadcast("voucher.updated", {"voucher_id": voucher.id})
+    manager.broadcast("voucher.updated", {"voucher_id": voucher.id}, only_user=user.username, roles=("admin", "manager"))
     background_tasks.add_task(_push_bg)
     return voucher
 
 
 @router.post("/{voucher_id}/cancel", response_model=schemas.VoucherOut)
 def cancel_voucher(
+    request: Request,
     voucher_id: int,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -263,16 +300,17 @@ def cancel_voucher(
     else:
         voucher.status = "cancelled"
     voucher.updated_at = utcnow()
-    audit.log(db, user.id, "cancel", voucher.id, before=before, after={"status": voucher.status})
+    audit.log(db, user.id, "cancel", voucher.id, before=before, after={"status": voucher.status}, device=_device(request))
     db.commit()
     db.refresh(voucher)
-    manager.broadcast("voucher.cancelled", {"voucher_id": voucher.id})
+    manager.broadcast("voucher.cancelled", {"voucher_id": voucher.id}, only_user=user.username, roles=("admin", "manager"))
     background_tasks.add_task(_push_bg)
     return voucher
 
 
 @router.delete("/{voucher_id}")
 def delete_voucher(
+    request: Request,
     voucher_id: int,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -301,13 +339,13 @@ def delete_voucher(
                 status="pending",
             )
         )
-        audit.log(db, user.id, "delete", voucher.id, before=before, after={"status": "deleted"})
+        audit.log(db, user.id, "delete", voucher.id, before=before, after={"status": "deleted"}, device=_device(request))
         db.commit()
         manager.broadcast("voucher.deleted", {"voucher_ids": [voucher_id_int]})
         background_tasks.add_task(_push_bg)
         return {"deleted": True, "id": voucher_id_int, "tally": "cancel queued"}
 
-    audit.log(db, user.id, "delete", voucher.id, before=before, after=None)
+    audit.log(db, user.id, "delete", voucher.id, before=before, after=None, device=_device(request))
     db.query(OutboxItem).filter(OutboxItem.voucher_id == voucher.id).delete()
     db.delete(voucher)
     db.commit()
