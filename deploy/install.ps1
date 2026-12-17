@@ -61,7 +61,6 @@ while ($true) {
     $TallyUrl    = Ask "TALLY_BASE_URL" "Is Tally on this same computer? Press Enter for YES, or type its address like http://192.168.1.10:9000" "http://localhost:9000"
     $AdminUser   = Ask "ADMIN_USERNAME" "Choose an admin username" "admin"
     $AdminPass   = Ask "ADMIN_PASSWORD" "Choose an admin password (at least 12 characters)"
-    $TdlPath     = Ask "TDL_PATH" "Optional: path to your TRN/TDL file if you have one (press Enter to skip)"
 
     if (-not $Company) { Write-Host "Company name is required - please type it again."; $script:ForceAsk = $true; continue }
     if ($AdminPass.Length -lt 12) { Write-Host "Admin password must be at least 12 characters - please try again."; $script:ForceAsk = $true; continue }
@@ -71,14 +70,12 @@ while ($true) {
     Write-Host "  Company:  $Company"
     Write-Host "  Tally at: $TallyUrl"
     Write-Host "  Admin:    $AdminUser"
-    $tdlShown = $TdlPath; if (-not $tdlShown) { $tdlShown = "(none - standard fields will be auto-detected)" }
-    Write-Host "  TDL file: $tdlShown"
     Write-Host ""
     if ($DryRun) { break }
     $confirm = Read-Host "Continue with these? (Enter = yes, n = go back and change)"
     if ($confirm -match '^[nN]') {
         $env:APP_COMPANY = $Company; $env:TALLY_BASE_URL = $TallyUrl
-        $env:ADMIN_USERNAME = $AdminUser; $env:ADMIN_PASSWORD = $AdminPass; $env:TDL_PATH = $TdlPath
+        $env:ADMIN_USERNAME = $AdminUser; $env:ADMIN_PASSWORD = $AdminPass
         $script:ForceAsk = $true
         Write-Host "Okay - answer again (press Enter to keep the current value shown)."
         continue
@@ -128,8 +125,31 @@ if (-not $DryRun -and $LASTEXITCODE -ne 0) {
 
 Write-Host "[2/5] Checking your Tally setup..."
 $TrnField = "VATTINNUMBER"
-$detectArgs = @("tools\detect_trn_field.py")
-if ($TdlPath) { $detectArgs += $TdlPath }
+# Auto-discover TDL add-on files instead of asking for a path.
+$TdlFiles = @()
+if ($env:TDL_PATH -and (Test-Path $env:TDL_PATH)) { $TdlFiles += (Resolve-Path $env:TDL_PATH).Path }
+$TallyDirs = @(
+    "C:\TallyPrime",
+    "C:\Tally",
+    (Join-Path $env:ProgramFiles "TallyPrime"),
+    (Join-Path ${env:ProgramFiles(x86)} "TallyPrime"),
+    (Join-Path $env:APPDATA "TallyPrime"),
+    (Join-Path $env:LOCALAPPDATA "TallyPrime"),
+    (Join-Path $env:USERPROFILE "Documents\TallyPrime")
+)
+foreach ($dir in $TallyDirs) {
+    if ($dir -and (Test-Path $dir)) {
+        $TdlFiles += Get-ChildItem -Path $dir -Filter *.tdl -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName
+    }
+}
+$TdlFiles = @($TdlFiles | Where-Object { $_ } | Select-Object -Unique)
+if ($TdlFiles.Count -gt 0) {
+    Write-Host "Found $($TdlFiles.Count) TDL file(s) - checking them for your TRN field."
+} else {
+    Write-Host "No TDL files found - standard TRN fields will be checked."
+}
+$detectArgs = @("tools\detect_trn_field.py") + $TdlFiles
 $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 $detectOut = & $VenvPy @detectArgs 2>$null | Out-String
 $ErrorActionPreference = $prevEAP
