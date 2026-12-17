@@ -49,4 +49,6 @@ def resolve_sales_ledger(db: Session, user: User, requested: str | None) -> str 
         return wanted
     if len(options) == 1:
         return options[0]
-    return None
+    # Several available and none chosen: fall back to the first allowed
+    # one (never the global default, which may not be assigned to them).
+    return options[0] if options else None
