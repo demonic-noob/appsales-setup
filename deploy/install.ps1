@@ -300,28 +300,42 @@ Write-Host ""
 Write-Host "Optional: let phones connect from ANY Wi-Fi or mobile data (free, via Cloudflare)."
 $setupCf = Ask "SETUP_CLOUDFLARE" "Set that up now? [Y/n]" "y"
 if ($setupCf -match '^[yY]') {
-    Write-Host "Setting up the secure tunnel - a browser will open for Cloudflare login..."
     $CfBin = Join-Path $Root "cloudflared-bin\cloudflared.exe"
     if (-not (Test-Path $CfBin)) {
         Step { New-Item -ItemType Directory -Force (Split-Path $CfBin) | Out-Null; Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $CfBin } "download cloudflared"
     }
-    if ($DryRun) {
-        Write-Host "[dry-run] would run: $CfBin tunnel login"
-    } else {
-        & $CfBin tunnel login
-    }
-    $TunnelDomain = Ask "TUNNEL_DOMAIN" "Your domain on Cloudflare (e.g. softtech.me)" "softtech.me"
-    $CompanySlug = ($Company.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
-    $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
-    if ($TunnelHost) {
-        $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
-        Step { & $CfBin tunnel create $TunnelName 2>$null; & $CfBin tunnel route dns $TunnelName $TunnelHost 2>$null; Write-Host 'Tunnel created.' } "cloudflared tunnel create + route dns"
-        $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+    # Preferred: install with a tunnel TOKEN you created in your own Cloudflare
+    # account. Nothing is ever logged into on the customer's PC (no cert.pem
+    # with access to your account is left behind).
+    $TunnelToken = Ask "TUNNEL_TOKEN" "Tunnel token from your Cloudflare dashboard (recommended - press Enter to log in instead)" ""
+    if ($TunnelToken) {
+        $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname assigned to that tunnel (e.g. onlinetest.yourdomain.com)" ""
         if ($DryRun) {
-            Write-Host "[dry-run] would write tunnel config for $TunnelHost -> http://localhost:8010 and install the service"
-        } elseif ($cred) {
-            $uuid = [System.IO.Path]::GetFileNameWithoutExtension($cred.Name)
-            $cfg = @"
+            Write-Host "[dry-run] would run: $CfBin service install <token>"
+        } else {
+            Write-Host "Installing the tunnel service..."
+            & $CfBin service install $TunnelToken
+        }
+        if ($TunnelHost) { $PhoneUrl = "https://$TunnelHost" }
+    } else {
+        Write-Host "Setting up the secure tunnel - a browser will open for Cloudflare login..."
+        if ($DryRun) {
+            Write-Host "[dry-run] would run: $CfBin tunnel login"
+        } else {
+            & $CfBin tunnel login
+        }
+        $TunnelDomain = Ask "TUNNEL_DOMAIN" "Your domain on Cloudflare (e.g. softtech.me)" "softtech.me"
+        $CompanySlug = ($Company.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
+        $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
+        if ($TunnelHost) {
+            $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
+            Step { & $CfBin tunnel create $TunnelName 2>$null; & $CfBin tunnel route dns $TunnelName $TunnelHost 2>$null; Write-Host 'Tunnel created.' } "cloudflared tunnel create + route dns"
+            $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($DryRun) {
+                Write-Host "[dry-run] would write tunnel config for $TunnelHost -> http://localhost:8010 and install the service"
+            } elseif ($cred) {
+                $uuid = [System.IO.Path]::GetFileNameWithoutExtension($cred.Name)
+                $cfg = @"
 tunnel: $uuid
 credentials-file: $env:USERPROFILE\.cloudflared\$uuid.json
 ingress:
@@ -329,10 +343,11 @@ ingress:
     service: http://localhost:8010
   - service: http_status:404
 "@
-            $cfg | Set-Content -Encoding ascii "$env:USERPROFILE\.cloudflared\config.yml"
-            try { & $CfBin service install } catch { Write-Host "Start it with: & '$CfBin' tunnel --config `"$env:USERPROFILE\.cloudflared\config.yml`" run $TunnelName" }
+                $cfg | Set-Content -Encoding ascii "$env:USERPROFILE\.cloudflared\config.yml"
+                try { & $CfBin service install } catch { Write-Host "Start it with: & '$CfBin' tunnel --config `"$env:USERPROFILE\.cloudflared\config.yml`" run $TunnelName" }
+            }
+            $PhoneUrl = "https://$TunnelHost"
         }
-        $PhoneUrl = "https://$TunnelHost"
     }
 }
 Write-Host ""
