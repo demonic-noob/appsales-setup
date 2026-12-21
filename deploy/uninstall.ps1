@@ -26,23 +26,12 @@ try {
     Write-Host "Removed scheduled task."
 } catch {}
 
-# Cloudflare tunnel service: removed locally. The tunnel record itself
-# stays in the vendor's Cloudflare account (delete it there if needed).
+# Cloudflare service (if installed by the installer)
 try {
     $svc = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
-    $cfCandidates = @(
-        (Join-Path $Root "cloudflared-bin\cloudflared.exe"),
-        (Join-Path $env:ProgramFiles "cloudflared\cloudflared.exe"),
-        (Join-Path ${env:ProgramFiles(x86)} "cloudflared\cloudflared.exe")
-    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-    if (-not $cfCandidates) {
-        $cmd = Get-Command cloudflared -ErrorAction SilentlyContinue
-        if ($cmd) { $cfCandidates = $cmd.Source }
-    }
-    $cfExe = $cfCandidates
-    if ($svc -or $cfExe) {
-        if ($svc) { Stop-Service -Name "cloudflared" -Force -ErrorAction SilentlyContinue }
-        if ($cfExe) { & $cfExe service uninstall 2>$null }
+    if ($svc) {
+        Stop-Service -Name "cloudflared" -Force -ErrorAction SilentlyContinue
+        & "$Root\cloudflared-bin\cloudflared.exe" service uninstall 2>$null
         Write-Host "Removed Cloudflare tunnel service."
     }
 } catch {}
