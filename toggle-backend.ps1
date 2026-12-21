@@ -2,8 +2,7 @@
 # - Not running  -> press Enter to start in background (minimized)
 # - Running      -> [R]estart / [S]top / [Enter] leave running
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Py = Join-Path $Root ".venv\Scripts\python.exe"
-$BackendDir = Join-Path $Root "backend"
+$Exe = Join-Path $Root "backend-exe\AppSalesBackend.exe"
 $Port = 8010
 
 function Get-BackendPid {
@@ -16,15 +15,9 @@ function Get-BackendPid {
 function Start-Backend {
     $logOut = Join-Path $Root "backend.log"
     $logErr = Join-Path $Root "backend.err.log"
-    $argList = @(
-        "-m", "uvicorn", "app.main:app",
-        "--app-dir", $BackendDir,
-        "--host", "127.0.0.1", "--port", "$Port"
-    )
-    # pythonw.exe = windowless launch (no black console). Falls back to python.exe.
-    $PyW = Join-Path (Split-Path $Py) "pythonw.exe"
-    $launchExe = if (Test-Path $PyW) { $PyW } else { $Py }
-    Start-Process $launchExe -ArgumentList $argList -WorkingDirectory $Root `
+    $argList = @("serve", "--host", "127.0.0.1", "--port", "$Port")
+    Start-Process $Exe -ArgumentList $argList -WorkingDirectory $Root `
+        -WindowStyle Hidden `
         -RedirectStandardOutput $logOut -RedirectStandardError $logErr
     for ($i = 0; $i -lt 15; $i++) {
         Start-Sleep -Seconds 1
@@ -57,8 +50,8 @@ while ($true) {
         Write-Host "AppSales Backend is NOT running."
         $choice = Read-Host "[Enter] Start now  [n] close"
         if ($choice -match '^[nN]') { break }
-        if (-not (Test-Path $Py)) {
-            Write-Host "Python environment not found. Run START-HERE.bat first to install."
+        if (-not (Test-Path $Exe)) {
+            Write-Host "Backend not found. Run START-HERE.bat first to install."
             break
         }
         Start-Backend

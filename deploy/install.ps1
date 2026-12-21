@@ -89,38 +89,24 @@ $env:TALLY_COMPANY = $Company
 $env:TALLY_BASE_URL = $TallyUrl
 
 Write-Host "[1/5] Preparing the computer..."
-$Py = "python"
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) { $Py = "py -3" }
-if (-not (Get-Command $Py.Split(' ')[0] -ErrorAction SilentlyContinue)) {
-    Write-Host "Python not found -- downloading official installer..."
-    $pyExe = Join-Path $env:TEMP "python-3.13.1-amd64.exe"
+$ExeDir = Join-Path $Root "backend-exe"
+$Exe = Join-Path $ExeDir "AppSalesBackend.exe"
+if (-not (Test-Path $Exe)) {
+    $BackendZipUrl = if ($env:APPSALES_BACKEND_ZIP_URL) { $env:APPSALES_BACKEND_ZIP_URL } else { "https://github.com/demonic-noob/appsales-setup/releases/latest/download/AppSalesBackend-win.zip" }
     if ($DryRun) {
-        Write-Host "[dry-run] would download $pyExe and silent-install (InstallAllUsers=1 PrependPath=1)"
+        Write-Host "[dry-run] would download $BackendZipUrl and extract it to $ExeDir"
     } else {
-        Invoke-WebRequest "https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe" -OutFile $pyExe
-        Start-Process $pyExe -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0" -Wait
-        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
-                    [System.Environment]::GetEnvironmentVariable("Path", "User")
-        $Py = "python"
-        if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-            throw "Python install finished but 'python' not found. Close this window, open a new terminal, and re-run install.bat."
+        Write-Host "Downloading the backend..."
+        $BackendZip = Join-Path $env:TEMP "AppSalesBackend-win.zip"
+        Invoke-WebRequest $BackendZipUrl -OutFile $BackendZip
+        if (Test-Path $ExeDir) { Remove-Item $ExeDir -Recurse -Force }
+        New-Item -ItemType Directory -Force $ExeDir | Out-Null
+        Expand-Archive $BackendZip -DestinationPath $ExeDir -Force
+        Remove-Item $BackendZip -Force
+        if (-not (Test-Path $Exe)) {
+            throw "Backend download failed (internet connection required). Check the connection and re-run."
         }
     }
-}
-$VenvPy = Join-Path $Root ".venv\Scripts\python.exe"
-if (-not (Test-Path $VenvPy)) {
-    $pyExeParts = $Py.Split(' ')
-    $pyExe = $pyExeParts[0]
-    $pyPreArgs = @()
-    if ($pyExeParts.Length -gt 1) { $pyPreArgs = $pyExeParts[1..($pyExeParts.Length - 1)] }
-    Step { & $pyExe @pyPreArgs -m venv .venv } "python -m venv .venv"
-}
-if (-not $DryRun -and -not (Test-Path $VenvPy)) {
-    throw "Could not create the Python environment. Make sure Python is installed, then re-run."
-}
-Step { & $VenvPy -m pip install -q --disable-pip-version-check -r backend\requirements.txt } "pip install -r backend requirements"
-if (-not $DryRun -and $LASTEXITCODE -ne 0) {
-    throw "Installing app components failed (internet connection required). Check the connection and re-run."
 }
 
 Write-Host "[2/5] Checking your Tally setup..."
@@ -149,10 +135,12 @@ if ($TdlFiles.Count -gt 0) {
 } else {
     Write-Host "No TDL files found - standard TRN fields will be checked."
 }
-$detectArgs = @("tools\detect_trn_field.py") + $TdlFiles
-$prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-$detectOut = & $VenvPy @detectArgs 2>$null | Out-String
-$ErrorActionPreference = $prevEAP
+$detectOut = ""
+if (-not $DryRun) {
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $detectOut = & $Exe detect-trn @TdlFiles 2>$null | Out-String
+    $ErrorActionPreference = $prevEAP
+}
 $winner = ($detectOut -split "`n" | Where-Object { $_ -match '^WINNER:' } | Select-Object -First 1)
 if ($winner) { $TrnField = ($winner -split ':')[1].Trim() }
 if ($winner) {
@@ -163,29 +151,12 @@ if ($winner) {
 }
 
 Write-Host "[3/5] Finding your sales and VAT ledgers in Tally..."
-$ledgerScript = Join-Path $env:TEMP "appsales-detect-ledgers.py"
-@'
-import sys
-sys.path.insert(0, "backend")
-try:
-    from app.services.tally import TallyClient
-    ledgers = TallyClient().get_ledgers()
-except Exception:
-    ledgers = []
-sales = [l.get("NAME") for l in ledgers if "sales account" in str(l.get("PARENT", "")).lower()]
-vat = [l.get("NAME") for l in ledgers if "duties" in str(l.get("PARENT", "")).lower() and "vat" in str(l.get("NAME", "")).lower()]
-def pick(cands, prefer_out=False):
-    if not cands: return ""
-    if prefer_out:
-        for c in cands:
-            if "out" in c.lower(): return c
-    return cands[0]
-print("SALES_CANDIDATE=" + pick(sales))
-print("VAT_CANDIDATE=" + pick(vat, prefer_out=True))
-'@ | Set-Content -Encoding ascii $ledgerScript
-$prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-$ledgerOut = & $VenvPy $ledgerScript 2>$null | Out-String
-$ErrorActionPreference = $prevEAP
+$ledgerOut = ""
+if (-not $DryRun) {
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $ledgerOut = & $Exe detect-ledgers 2>$null | Out-String
+    $ErrorActionPreference = $prevEAP
+}
 $salesCandidate = ([regex]::Match($ledgerOut, 'SALES_CANDIDATE=(.*)')).Groups[1].Value.Trim()
 $vatCandidate = ([regex]::Match($ledgerOut, 'VAT_CANDIDATE=(.*)')).Groups[1].Value.Trim()
 if (-not $salesCandidate) { $salesCandidate = "Sales" }
@@ -197,7 +168,7 @@ $VatLedger = $env:VAT_LEDGER
 if (-not $VatLedger) { $VatLedger = Ask "VAT_LEDGER" "VAT ledger (we found this in Tally - Enter to accept)" $vatCandidate }
 Write-Host "Sales ledger: $SalesLedger | VAT ledger: $VatLedger"
 
-$Secret = & $VenvPy -c "import secrets; print(secrets.token_hex(32))"
+$Secret = -join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
 $DbPath = ($Root -replace '\\', '/') + "/dev.db"
 $EnvBody = @"
 APP_ENV=production
@@ -227,7 +198,7 @@ if ($DryRun) {
 }
 
 if ($DryRun) {
-    Write-Host "[dry-run] would create scheduled task AppSalesBackend (uvicorn port 8010)"
+    Write-Host "[dry-run] would create scheduled task AppSalesBackend (AppSalesBackend.exe port 8010)"
 } else {
     Write-Host "[5/5] Starting the service (it will also start automatically on boot)..."
     # Stop any backend already running (old install / login auto-start), otherwise
@@ -236,8 +207,8 @@ if ($DryRun) {
     Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue |
         ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 1
-    $action = New-ScheduledTaskAction -Execute $VenvPy `
-        -Argument "-m uvicorn app.main:app --app-dir `"$Root\backend`" --host $BindHost --port 8010" `
+    $action = New-ScheduledTaskAction -Execute $Exe `
+        -Argument "serve --host $BindHost --port 8010" `
         -WorkingDirectory $Root
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $script:ServiceOk = $false
@@ -249,7 +220,7 @@ if ($DryRun) {
         Write-Host "Service installed and started."
     } catch {
         Write-Host "Could not register scheduled task (run PowerShell as Administrator). Start manually:"
-        Write-Host "  & '$VenvPy' -m uvicorn app.main:app --app-dir backend --host $BindHost --port 8010"
+        Write-Host "  & '$Exe' serve --host $BindHost --port 8010"
     }
     if ($AllowLan -match '^[yY]') {
         try {
@@ -269,7 +240,7 @@ $RunnerBat = Join-Path $Root "run-backend.bat"
 @"
 @echo off
 cd /d "%~dp0"
-start "AppSales Backend" /min "%~dp0.venv\Scripts\python.exe" -m uvicorn app.main:app --app-dir backend --host $BindHost --port 8010
+start "AppSales Backend" /min "%~dp0backend-exe\AppSalesBackend.exe" serve --host $BindHost --port 8010
 "@ | Set-Content -Encoding ascii $RunnerBat
 if ($DryRun) {
     Write-Host "[dry-run] would create Desktop shortcut 'AppSales Backend' -> run-backend.bat (background)"
