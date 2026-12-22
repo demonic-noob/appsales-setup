@@ -281,7 +281,10 @@ if (-not $ip) { $ip = "YOUR-PC-IP" }
 $PhoneUrl = if ($AllowLan -match '^[yY]') { "http://$ip`:8010" } else { "(run the Cloudflare step above to connect phones)" }
 Write-Host ""
 Write-Host "Optional: let phones connect from ANY Wi-Fi or mobile data (free, via Cloudflare)."
-$setupCf = Ask "SETUP_CLOUDFLARE" "Set that up now? [Y/n]" "y"
+# The tunnel is required: the backend stops serving while it is down.
+Write-Host ""
+Write-Host "Connecting phones from anywhere (Cloudflare tunnel) - required."
+$setupCf = "y"
 if ($setupCf -match '^[yY]') {
     $CfBin = Join-Path $Root "cloudflared-bin\cloudflared.exe"
     if (-not (Test-Path $CfBin)) {
