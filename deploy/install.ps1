@@ -296,8 +296,24 @@ if ($setupCf -match '^[yY]') {
     $TunnelToken = Ask "TUNNEL_TOKEN" "Tunnel token from your Cloudflare dashboard (recommended - press Enter to log in instead)" ""
     if ($TunnelToken) {
         $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname assigned to that tunnel (e.g. onlinetest.yourdomain.com)" ""
+        $existingService = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
         if ($DryRun) {
-            Write-Host "[dry-run] would run: $CfBin service install <token>"
+            if ($existingService) {
+                Write-Host "[dry-run] cloudflared service exists - would install AppSalesTunnel scheduled task with the token"
+            } else {
+                Write-Host "[dry-run] would run: $CfBin service install <token>"
+            }
+        } elseif ($existingService) {
+            # Another cloudflared service already exists on this PC (their own
+            # tunnel). Don't touch it: run ours as a separate scheduled task.
+            Write-Host "A cloudflared service already exists - installing the AppSales tunnel separately..."
+            $taskAction = New-ScheduledTaskAction -Execute $CfBin `
+                -Argument "tunnel --no-autoupdate run --token $TunnelToken"
+            $taskTrigger = New-ScheduledTaskTrigger -AtStartup
+            Register-ScheduledTask -TaskName "AppSalesTunnel" -Action $taskAction `
+                -Trigger $taskTrigger -Description "AppSales Cloudflare tunnel" -Force | Out-Null
+            Start-ScheduledTask -TaskName "AppSalesTunnel"
+            Write-Host "AppSales tunnel installed as scheduled task 'AppSalesTunnel'."
         } else {
             Write-Host "Installing the tunnel service..."
             & $CfBin service install $TunnelToken

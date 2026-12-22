@@ -19,11 +19,13 @@ try {
     }
 } catch {}
 
-# Scheduled task
+# Scheduled tasks
 try {
     Stop-ScheduledTask -TaskName "AppSalesBackend" -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName "AppSalesBackend" -Confirm:$false -ErrorAction SilentlyContinue
-    Write-Host "Removed scheduled task."
+    Stop-ScheduledTask -TaskName "AppSalesTunnel" -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName "AppSalesTunnel" -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host "Removed scheduled tasks."
 } catch {}
 
 # Cloudflare service (if installed by the installer)
