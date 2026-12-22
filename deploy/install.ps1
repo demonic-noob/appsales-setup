@@ -170,8 +170,20 @@ Write-Host "Sales ledger: $SalesLedger | VAT ledger: $VatLedger"
 
 $Secret = -join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
 $DbPath = ($Root -replace '\\', '/') + "/dev.db"
+# Only accept requests addressed to our own tunnel hostname (plus this PC),
+# so a self-made tunnel with another hostname is rejected. A customer can
+# still edit .env on their own machine, but the app only works through us.
+$AllowedHosts = "localhost,127.0.0.1"
+if ($TunnelHost) { $AllowedHosts = "$TunnelHost,$AllowedHosts" }
+if ($AllowLan -match '^[yY]') {
+    $lanIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -match '^(192\.168|10\.|172\.)' } |
+        Select-Object -First 1).IPAddress
+    if ($lanIp) { $AllowedHosts = "$AllowedHosts,$lanIp" }
+}
 $EnvBody = @"
 APP_ENV=production
+ALLOWED_HOSTS=$AllowedHosts
 DATABASE_URL=sqlite:///$DbPath
 SECRET_KEY=$Secret
 TALLY_ENABLED=true
