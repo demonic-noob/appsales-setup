@@ -28,13 +28,19 @@ try {
     Write-Host "Removed scheduled tasks."
 } catch {}
 
-# Cloudflare service (if installed by the installer)
+# Cloudflare tunnel service - ask first: the PC may use it for something else
 try {
     $svc = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
     if ($svc) {
-        Stop-Service -Name "cloudflared" -Force -ErrorAction SilentlyContinue
-        & "$Root\cloudflared-bin\cloudflared.exe" service uninstall 2>$null
-        Write-Host "Removed Cloudflare tunnel service."
+        $removeTunnel = Read-Host "Also remove the Cloudflare tunnel service (cloudflared)? Answer N if this PC uses it for something else [y/N]"
+        if ($removeTunnel -match '^[yY]') {
+            Stop-Service -Name "cloudflared" -Force -ErrorAction SilentlyContinue
+            $cfExe = Join-Path $Root "cloudflared-bin\cloudflared.exe"
+            if (Test-Path $cfExe) { & $cfExe service uninstall 2>$null }
+            Write-Host "Removed Cloudflare tunnel service."
+        } else {
+            Write-Host "Cloudflare tunnel service kept."
+        }
     }
 } catch {}
 
