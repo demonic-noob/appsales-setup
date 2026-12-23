@@ -234,14 +234,10 @@ if ($DryRun) {
         Register-ScheduledTask -TaskName "AppSalesBackend" -Action $action -Trigger $triggers `
             -Settings $taskSettings `
             -Description "AppSales backend (port 8010)" -Force | Out-Null
-        Start-ScheduledTask -TaskName "AppSalesBackend"
-        Start-Sleep -Seconds 4
-        if (Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue) {
-            $script:ServiceOk = $true
-            Write-Host "Service installed and started."
-        } else {
-            Write-Host "Service installed but not answering yet - check C:\AppSales\backend.err.log"
-        }
+        # Not started here on purpose: start it from the desktop icon
+        # (or it comes up on the next boot/logon).
+        $script:ServiceOk = $true
+        Write-Host "Service installed - start it with the 'AppSales Backend' desktop icon."
     } catch {
         Write-Host "Could not register scheduled task (run PowerShell as Administrator). Start manually:"
         Write-Host "  & '$Exe' serve --host $BindHost --port 8010"
@@ -381,7 +377,7 @@ if (-not $DryRun) {
 Write-Host ""
 Write-Host "  ----------------------------------------"
 if ($script:ServiceOk) {
-    Write-Host "  All done - AppSales is running."
+    Write-Host "  All done - AppSales is installed."
 } else {
     Write-Host "  Install done - start the backend with the desktop icon"
     Write-Host "  ('AppSales Backend'), or from PowerShell as Administrator."
