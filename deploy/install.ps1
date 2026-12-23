@@ -222,14 +222,26 @@ if ($DryRun) {
     $action = New-ScheduledTaskAction -Execute $Exe `
         -Argument "serve --host $BindHost --port 8010" `
         -WorkingDirectory $Root
-    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $triggers = @(
+        (New-ScheduledTaskTrigger -AtStartup),
+        (New-ScheduledTaskTrigger -AtLogOn)
+    )
+    # Defaults would refuse to start on battery and stop after 3 days.
+    $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
     $script:ServiceOk = $false
     try {
-        Register-ScheduledTask -TaskName "AppSalesBackend" -Action $action -Trigger $trigger `
+        Register-ScheduledTask -TaskName "AppSalesBackend" -Action $action -Trigger $triggers `
+            -Settings $taskSettings `
             -Description "AppSales backend (port 8010)" -Force | Out-Null
         Start-ScheduledTask -TaskName "AppSalesBackend"
-        $script:ServiceOk = $true
-        Write-Host "Service installed and started."
+        Start-Sleep -Seconds 4
+        if (Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue) {
+            $script:ServiceOk = $true
+            Write-Host "Service installed and started."
+        } else {
+            Write-Host "Service installed but not answering yet - check C:\AppSales\backend.err.log"
+        }
     } catch {
         Write-Host "Could not register scheduled task (run PowerShell as Administrator). Start manually:"
         Write-Host "  & '$Exe' serve --host $BindHost --port 8010"
@@ -252,6 +264,7 @@ $RunnerBat = Join-Path $Root "run-backend.bat"
 @"
 @echo off
 cd /d "%~dp0"
+netstat -ano | findstr ":8010" | findstr LISTENING >nul && exit /b
 start "AppSales Backend" /min "%~dp0backend-exe\AppSalesBackend.exe" serve --host $BindHost --port 8010
 "@ | Set-Content -Encoding ascii $RunnerBat
 if ($DryRun) {
@@ -352,6 +365,19 @@ ingress:
         }
     }
 }
+# The tunnel hostname is only known now (after the tunnel step), so add it
+# to the backend's Host allowlist here.
+if (-not $DryRun) {
+    $envPath = Join-Path $Root ".env"
+    if (Test-Path $envPath) {
+        if ($TunnelHost) {
+            (Get-Content $envPath) -replace '^ALLOWED_HOSTS=.*$', "ALLOWED_HOSTS=$TunnelHost,localhost,127.0.0.1" | Set-Content -Encoding ascii $envPath
+        } else {
+            (Get-Content $envPath) -replace '^ALLOWED_HOSTS=.*$', 'ALLOWED_HOSTS=' | Set-Content -Encoding ascii $envPath
+        }
+    }
+}
+
 Write-Host ""
 Write-Host "  ----------------------------------------"
 if ($script:ServiceOk) {
