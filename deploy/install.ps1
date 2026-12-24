@@ -117,11 +117,16 @@ if ($env:TDL_PATH -and (Test-Path $env:TDL_PATH)) { $TdlFiles += (Resolve-Path $
 $TallyDirs = @(
     "C:\TallyPrime",
     "C:\Tally",
+    "C:\Tally.ERP9",
     (Join-Path $env:ProgramFiles "TallyPrime"),
     (Join-Path ${env:ProgramFiles(x86)} "TallyPrime"),
+    (Join-Path ${env:ProgramFiles(x86)} "Tally.ERP9"),
     (Join-Path $env:APPDATA "TallyPrime"),
     (Join-Path $env:LOCALAPPDATA "TallyPrime"),
-    (Join-Path $env:USERPROFILE "Documents\TallyPrime")
+    (Join-Path $env:USERPROFILE "Documents\TallyPrime"),
+    (Join-Path $env:USERPROFILE "Desktop"),
+    (Join-Path $env:USERPROFILE "Downloads"),
+    (Join-Path $env:USERPROFILE "Documents")
 )
 foreach ($dir in $TallyDirs) {
     if ($dir -and (Test-Path $dir)) {
@@ -131,9 +136,18 @@ foreach ($dir in $TallyDirs) {
 }
 $TdlFiles = @($TdlFiles | Where-Object { $_ } | Select-Object -Unique)
 if ($TdlFiles.Count -gt 0) {
-    Write-Host "Found $($TdlFiles.Count) TDL file(s) - checking them for your TRN field."
+    Write-Host "Found TDL file(s):"
+    $TdlFiles | ForEach-Object { Write-Host "  $_" }
 } else {
-    Write-Host "No Tally add-on (TDL) files found - using the standard TRN fields."
+    Write-Host "No Tally add-on (TDL) files found in the usual folders."
+    if (-not $DryRun) {
+        $typed = Read-Host "Path to your TDL file (Enter to skip and use standard fields)"
+        if ($typed -and (Test-Path $typed)) {
+            $TdlFiles += (Resolve-Path $typed).Path
+        } elseif ($typed) {
+            Write-Host "  That path does not exist - using standard fields."
+        }
+    }
 }
 $detectOut = ""
 if (-not $DryRun) {
