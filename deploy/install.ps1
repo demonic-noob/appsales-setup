@@ -344,6 +344,14 @@ if ($setupCf -match '^[yY]') {
         if ($TunnelHost) { $PhoneUrl = "https://$TunnelHost" }
     } else {
         $certPath = "$env:USERPROFILE\.cloudflared\cert.pem"
+        # A cert.pem sitting next to this script (installer USB) is imported
+        # so tunnel creation needs no browser login at all.
+        $usbCert = if ($PSScriptRoot) { Join-Path $PSScriptRoot "cert.pem" } else { $null }
+        if ($usbCert -and (Test-Path $usbCert)) {
+            New-Item -ItemType Directory -Force (Split-Path $certPath) | Out-Null
+            Copy-Item $usbCert $certPath -Force
+            Write-Host "Cloudflare login imported from the installer USB - no browser needed."
+        }
         if (Test-Path $certPath) {
             Write-Host "Using your existing Cloudflare login - no browser needed."
         } else {
