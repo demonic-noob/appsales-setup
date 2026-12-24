@@ -133,7 +133,7 @@ $TdlFiles = @($TdlFiles | Where-Object { $_ } | Select-Object -Unique)
 if ($TdlFiles.Count -gt 0) {
     Write-Host "Found $($TdlFiles.Count) TDL file(s) - checking them for your TRN field."
 } else {
-    Write-Host "No TDL files found - standard TRN fields will be checked."
+    Write-Host "No Tally add-on (TDL) files found - using the standard TRN fields."
 }
 $detectOut = ""
 if (-not $DryRun) {
