@@ -23,6 +23,29 @@ function Section([string]$Num, [string]$Title) {
 }
 function Ok([string]$Text) { Write-Host "    [ok] $Text" }
 
+# Run the tunnel as a HIDDEN background process via the AppSalesTunnel task.
+# A raw scheduled-task action (or `service install` when their own cloudflared
+# service already exists) would either fail or show a console window the
+# customer might close - this launcher keeps it invisible and session-safe.
+function Install-TunnelTask([string]$ExePath, [string[]]$TunnelArgs, [string]$Desc) {
+    $launcher = Join-Path $Root "run-tunnel.ps1"
+    $quoted = ($TunnelArgs | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ", "
+    $content = @"
+`$exe = '$ExePath'
+`$argList = @($quoted)
+Start-Process -FilePath `$exe -ArgumentList `$argList -WindowStyle Hidden
+"@
+    $content | Set-Content -Encoding ascii $launcher
+    $action = New-ScheduledTaskAction -Execute "powershell.exe" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcher`""
+    $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn))
+    $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
+    Register-ScheduledTask -TaskName "AppSalesTunnel" -Action $action -Trigger $triggers `
+        -Settings $taskSettings -Description $Desc -Force | Out-Null
+    Start-ScheduledTask -TaskName "AppSalesTunnel"
+    Write-Host "Tunnel installed as hidden scheduled task 'AppSalesTunnel'."
+}
+
 $script:ForceAsk = $false
 function Ask([string]$Var, [string]$Prompt, [string]$Default = "") {
     $current = [Environment]::GetEnvironmentVariable($Var)
@@ -506,15 +529,9 @@ if ($setupCf -match '^[yY]') {
             }
         } elseif ($existingService) {
             # Another cloudflared service already exists on this PC (their own
-            # tunnel). Don't touch it: run ours as a separate scheduled task.
+            # tunnel). Don't touch it: run ours as a separate hidden task.
             Write-Host "A cloudflared service already exists - installing the AppSales tunnel separately..."
-            $taskAction = New-ScheduledTaskAction -Execute $CfBin `
-                -Argument "tunnel --no-autoupdate run --token $TunnelToken"
-            $taskTrigger = New-ScheduledTaskTrigger -AtStartup
-            Register-ScheduledTask -TaskName "AppSalesTunnel" -Action $taskAction `
-                -Trigger $taskTrigger -Description "AppSales Cloudflare tunnel" -Force | Out-Null
-            Start-ScheduledTask -TaskName "AppSalesTunnel"
-            Write-Host "AppSales tunnel installed as scheduled task 'AppSalesTunnel'."
+            Install-TunnelTask $CfBin @("tunnel", "--no-autoupdate", "run", "--token", $TunnelToken) "AppSales Cloudflare tunnel"
         } else {
             Write-Host "Installing the tunnel service..."
             $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
@@ -599,12 +616,19 @@ ingress:
 "@
                 $cfgPath = "$env:USERPROFILE\.cloudflared\config-$TunnelName.yml"
                 $cfg | Set-Content -Encoding ascii $cfgPath
-                $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-                try {
-                    & $CfBin --config $cfgPath service install
-                } catch {
-                    Write-Host "Start it with: & '$CfBin' --config `"$cfgPath`" run $TunnelName"
-                } finally { $ErrorActionPreference = $prevEAP }
+                $existingCfService = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
+                if ($existingCfService) {
+                    # Their PC already has a cloudflared service (their own or an
+                    # older AppSales one) - don't touch it, run ours hidden instead.
+                    Install-TunnelTask $CfBin @("--config", $cfgPath, "tunnel", "run", $uuid) "AppSales Cloudflare tunnel ($TunnelHost)"
+                } else {
+                    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+                    try {
+                        & $CfBin --config $cfgPath service install
+                    } catch {
+                        Install-TunnelTask $CfBin @("--config", $cfgPath, "tunnel", "run", $uuid) "AppSales Cloudflare tunnel ($TunnelHost)"
+                    } finally { $ErrorActionPreference = $prevEAP }
+                }
             }
             $PhoneUrl = "https://$TunnelHost"
         }
