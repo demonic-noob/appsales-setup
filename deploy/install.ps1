@@ -587,7 +587,7 @@ if ($setupCf -match '^[yY]') {
                         & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
                     }
                 } finally { $ErrorActionPreference = $prevEAP }
-                Ok "Tunnel created and routed: https://$TunnelHost"
+                Ok "Tunnel created: https://$TunnelHost"
             } "cloudflared tunnel create + route dns"
             # Newest credential file = the tunnel we just created (never an
             # arbitrary older one). cloudflared writes it next to the origin
@@ -616,6 +616,26 @@ ingress:
 "@
                 $cfgPath = "$env:USERPROFILE\.cloudflared\config-$TunnelName.yml"
                 $cfg | Set-Content -Encoding ascii $cfgPath
+                # Verify the DNS record really points at THIS tunnel: routing by
+                # name has been seen landing on a different tunnel (phones then
+                # get a 404 from that tunnel's fallback ingress).
+                $want = "$uuid.cfargotunnel.com"
+                $now = (Resolve-DnsName $TunnelHost -Type CNAME -ErrorAction SilentlyContinue | Select-Object -First 1).NameHost
+                if ($now -ne $want) {
+                    $prevEAP2 = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+                    try {
+                        if ($LoginCert) { & $CfBin --origincert $LoginCert tunnel route dns --overwrite-dns $uuid $TunnelHost 2>$null }
+                        else { & $CfBin tunnel route dns --overwrite-dns $uuid $TunnelHost 2>$null }
+                    } finally { $ErrorActionPreference = $prevEAP2 }
+                    Start-Sleep -Seconds 2
+                    $now = (Resolve-DnsName $TunnelHost -Type CNAME -ErrorAction SilentlyContinue | Select-Object -First 1).NameHost
+                }
+                if ($now -eq $want) {
+                    Ok "DNS verified: $TunnelHost -> this tunnel"
+                } else {
+                    Write-Host "WARNING: $TunnelHost DNS points at $now (expected $want)."
+                    Write-Host "Phones will show a 404 until it points at this tunnel - re-running the installer usually fixes it."
+                }
                 $existingCfService = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
                 if ($existingCfService) {
                     # Their PC already has a cloudflared service (their own or an
