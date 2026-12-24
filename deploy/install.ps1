@@ -93,18 +93,28 @@ $ExeDir = Join-Path $Root "backend-exe"
 $Exe = Join-Path $ExeDir "AppSalesBackend.exe"
 if (-not (Test-Path $Exe)) {
     $BackendZipUrl = if ($env:APPSALES_BACKEND_ZIP_URL) { $env:APPSALES_BACKEND_ZIP_URL } else { "https://github.com/demonic-noob/appsales-setup/releases/latest/download/AppSalesBackend-win.zip" }
+    $usbZip = if ($PSScriptRoot) { Join-Path $PSScriptRoot "AppSalesBackend-win.zip" } else { $null }
     if ($DryRun) {
-        Write-Host "[dry-run] would download $BackendZipUrl and extract it to $ExeDir"
+        if ($usbZip -and (Test-Path $usbZip)) {
+            Write-Host "[dry-run] would use $usbZip and extract it to $ExeDir"
+        } else {
+            Write-Host "[dry-run] would download $BackendZipUrl and extract it to $ExeDir"
+        }
     } else {
-        Write-Host "Downloading the backend..."
-        $BackendZip = Join-Path $env:TEMP "AppSalesBackend-win.zip"
-        Invoke-WebRequest $BackendZipUrl -OutFile $BackendZip
+        if ($usbZip -and (Test-Path $usbZip)) {
+            Write-Host "Using the backend package from the installer stick (no download)."
+            $BackendZip = $usbZip
+        } else {
+            Write-Host "Downloading the backend..."
+            $BackendZip = Join-Path $env:TEMP "AppSalesBackend-win.zip"
+            Invoke-WebRequest $BackendZipUrl -OutFile $BackendZip
+        }
         if (Test-Path $ExeDir) { Remove-Item $ExeDir -Recurse -Force }
         New-Item -ItemType Directory -Force $ExeDir | Out-Null
         Expand-Archive $BackendZip -DestinationPath $ExeDir -Force
-        Remove-Item $BackendZip -Force
+        if ($BackendZip -ne $usbZip) { Remove-Item $BackendZip -Force }
         if (-not (Test-Path $Exe)) {
-            throw "Backend download failed (internet connection required). Check the connection and re-run."
+            throw "Backend package failed (internet connection required if the stick has no AppSalesBackend-win.zip)."
         }
     }
 }
@@ -344,15 +354,21 @@ if ($setupCf -match '^[yY]') {
         if ($TunnelHost) { $PhoneUrl = "https://$TunnelHost" }
     } else {
         $certPath = "$env:USERPROFILE\.cloudflared\cert.pem"
-        # A cert.pem sitting next to this script (installer USB) is imported
-        # so tunnel creation needs no browser login at all.
-        $usbCert = if ($PSScriptRoot) { Join-Path $PSScriptRoot "cert.pem" } else { $null }
-        if ($usbCert -and (Test-Path $usbCert)) {
-            New-Item -ItemType Directory -Force (Split-Path $certPath) | Out-Null
-            Copy-Item $usbCert $certPath -Force
-            Write-Host "Cloudflare login imported from the installer USB - no browser needed."
+        # The login may live ONLY on the installer USB (APPSALES_CERT_PATH or
+        # cert.pem next to this script). It is used in place via --origincert
+        # and is never copied onto this machine.
+        $usbCert = $null
+        if ($env:APPSALES_CERT_PATH -and (Test-Path $env:APPSALES_CERT_PATH)) {
+            $usbCert = $env:APPSALES_CERT_PATH
+        } elseif ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "cert.pem"))) {
+            $usbCert = Join-Path $PSScriptRoot "cert.pem"
         }
-        if (Test-Path $certPath) {
+        $LoginCert = $null
+        if ($usbCert) {
+            $LoginCert = $usbCert
+            Write-Host "Using the Cloudflare login from the installer USB - it stays on the stick."
+        } elseif (Test-Path $certPath) {
+            $LoginCert = $certPath
             Write-Host "Using your existing Cloudflare login - no browser needed."
         } else {
             Write-Host "Setting up the secure tunnel - a browser will open for Cloudflare login..."
@@ -361,13 +377,23 @@ if ($setupCf -match '^[yY]') {
             } else {
                 & $CfBin tunnel login
             }
+            if (Test-Path $certPath) { $LoginCert = $certPath }
         }
         $TunnelDomain = Ask "TUNNEL_DOMAIN" "Your domain on Cloudflare (e.g. softtech.me)" "softtech.me"
         $CompanySlug = ($Company.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
         $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
         if ($TunnelHost) {
             $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
-            Step { & $CfBin tunnel create $TunnelName 2>$null; & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null; Write-Host 'Tunnel created.' } "cloudflared tunnel create + route dns"
+            Step {
+                if ($LoginCert) {
+                    & $CfBin --origincert $LoginCert tunnel create $TunnelName 2>$null
+                    & $CfBin --origincert $LoginCert tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
+                } else {
+                    & $CfBin tunnel create $TunnelName 2>$null
+                    & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
+                }
+                Write-Host 'Tunnel created.'
+            } "cloudflared tunnel create + route dns"
             # Newest credential file = the tunnel we just created (never an arbitrary older one).
             $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
