@@ -314,7 +314,7 @@ if ($setupCf -match '^[yY]') {
     # Preferred: install with a tunnel TOKEN you created in your own Cloudflare
     # account. Nothing is ever logged into on the customer's PC (no cert.pem
     # with access to your account is left behind).
-    $TunnelToken = Ask "TUNNEL_TOKEN" "Tunnel token from your Cloudflare dashboard (recommended - press Enter to log in instead)" ""
+    $TunnelToken = Ask "TUNNEL_TOKEN" "Tunnel token from your Cloudflare dashboard (press Enter to use your existing login instead)" ""
     if ($TunnelToken) {
         $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname assigned to that tunnel (e.g. onlinetest.yourdomain.com)" ""
         $existingService = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
