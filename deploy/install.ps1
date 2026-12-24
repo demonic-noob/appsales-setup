@@ -337,7 +337,8 @@ if ($setupCf -match '^[yY]') {
             Write-Host "AppSales tunnel installed as scheduled task 'AppSalesTunnel'."
         } else {
             Write-Host "Installing the tunnel service..."
-            & $CfBin service install $TunnelToken
+            $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            try { & $CfBin service install $TunnelToken } finally { $ErrorActionPreference = $prevEAP }
         }
         if ($TunnelHost) { $PhoneUrl = "https://$TunnelHost" }
     } else {
@@ -363,28 +364,47 @@ if ($setupCf -match '^[yY]') {
             if ($DryRun) {
                 Write-Host "[dry-run] would run: $CfBin tunnel login"
             } else {
-                & $CfBin tunnel login
+                $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+                try { & $CfBin tunnel login } finally { $ErrorActionPreference = $prevEAP }
             }
             if (Test-Path $certPath) { $LoginCert = $certPath }
         }
         $TunnelDomain = Ask "TUNNEL_DOMAIN" "Your domain on Cloudflare (e.g. softtech.me)" "softtech.me"
         $CompanySlug = ($Company.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
         $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
+        if ($TunnelHost -and $TunnelHost -notmatch '\.') { $TunnelHost = "$TunnelHost.$TunnelDomain" }
         if ($TunnelHost) {
-            $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
+            $TunnelName = ($TunnelHost -split '\.')[0]
+            # cloudflared writes routine INFO lines to stderr; with
+            # ErrorActionPreference=Stop that kills PowerShell 5.1, so run
+            # these with Continue (explicit throws still stop us).
             Step {
-                if ($LoginCert) {
-                    & $CfBin --origincert $LoginCert tunnel create $TunnelName 2>$null
-                    & $CfBin --origincert $LoginCert tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
-                } else {
-                    & $CfBin tunnel create $TunnelName 2>$null
-                    & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
-                }
+                $prevEAP = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    if ($LoginCert) {
+                        & $CfBin --origincert $LoginCert tunnel create $TunnelName 2>$null
+                        & $CfBin --origincert $LoginCert tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
+                    } else {
+                        & $CfBin tunnel create $TunnelName 2>$null
+                        & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
+                    }
+                } finally { $ErrorActionPreference = $prevEAP }
                 Ok "Tunnel created and routed: https://$TunnelHost"
             } "cloudflared tunnel create + route dns"
-            # Newest credential file = the tunnel we just created (never an arbitrary older one).
-            $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue |
+            # Newest credential file = the tunnel we just created (never an
+            # arbitrary older one). cloudflared writes it next to the origin
+            # cert, so on a USB install it lands on the stick - copy it home.
+            $cfHome = Join-Path $env:USERPROFILE ".cloudflared"
+            $credDirs = @($cfHome)
+            if ($LoginCert) { $credDirs += (Split-Path -Parent $LoginCert) }
+            $cred = Get-ChildItem -Path ($credDirs | Select-Object -Unique) -Filter *.json -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($cred -and $cred.DirectoryName -ne $cfHome) {
+                New-Item -ItemType Directory -Force $cfHome | Out-Null
+                Copy-Item $cred.FullName (Join-Path $cfHome $cred.Name) -Force
+                $cred = Get-Item (Join-Path $cfHome $cred.Name)
+            }
             if ($DryRun) {
                 Write-Host "[dry-run] would write tunnel config for $TunnelHost -> http://localhost:8010 and install the service"
             } elseif ($cred) {
@@ -399,7 +419,12 @@ ingress:
 "@
                 $cfgPath = "$env:USERPROFILE\.cloudflared\config-$TunnelName.yml"
                 $cfg | Set-Content -Encoding ascii $cfgPath
-                try { & $CfBin --config $cfgPath service install } catch { Write-Host "Start it with: & '$CfBin' --config `"$cfgPath`" run $TunnelName" }
+                $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+                try {
+                    & $CfBin --config $cfgPath service install
+                } catch {
+                    Write-Host "Start it with: & '$CfBin' --config `"$cfgPath`" run $TunnelName"
+                } finally { $ErrorActionPreference = $prevEAP }
             }
             $PhoneUrl = "https://$TunnelHost"
         }
