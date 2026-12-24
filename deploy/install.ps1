@@ -16,6 +16,13 @@ function Step([scriptblock]$Block, [string]$Label) {
     if ($DryRun) { Write-Host "[dry-run] $Label" } else { & $Block }
 }
 
+function Section([string]$Num, [string]$Title) {
+    Write-Host ""
+    Write-Host "  [$Num] $Title"
+    Write-Host ("  " + ("-" * 56))
+}
+function Ok([string]$Text) { Write-Host "    [ok] $Text" }
+
 $script:ForceAsk = $false
 function Ask([string]$Var, [string]$Prompt, [string]$Default = "") {
     $current = [Environment]::GetEnvironmentVariable($Var)
@@ -46,9 +53,10 @@ function Ask([string]$Var, [string]$Prompt, [string]$Default = "") {
 }
 
 Write-Host ""
-Write-Host "  AppSales Setup"
-Write-Host "  ----------------"
-Write-Host "  We will set everything up for you. Just answer a few questions."
+Write-Host "  ==========================================================="
+Write-Host "   AppSales Setup"
+Write-Host "   Phones connect through Cloudflare only - no LAN access."
+Write-Host "  ==========================================================="
 Write-Host ""
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
@@ -83,12 +91,12 @@ while ($true) {
     break
 }
 $script:ForceAsk = $false
-$AllowLan = Ask "ALLOW_LAN" "Also allow phones on THIS Wi-Fi network (LAN) to connect directly? [y/N]" "n"
-$BindHost = if ($AllowLan -match '^[yY]') { "0.0.0.0" } else { "127.0.0.1" }
+# Cloudflare tunnel only - the backend never listens on the LAN.
+$BindHost = "127.0.0.1"
 $env:TALLY_COMPANY = $Company
 $env:TALLY_BASE_URL = $TallyUrl
 
-Write-Host "[1/5] Preparing the computer..."
+Section "1/6" "Preparing the computer"
 $ExeDir = Join-Path $Root "backend-exe"
 $Exe = Join-Path $ExeDir "AppSalesBackend.exe"
 if (-not (Test-Path $Exe)) {
@@ -116,10 +124,11 @@ if (-not (Test-Path $Exe)) {
         if (-not (Test-Path $Exe)) {
             throw "Backend package failed (internet connection required if the stick has no AppSalesBackend-win.zip)."
         }
+        Ok "Backend ready: $Exe"
     }
 }
 
-Write-Host "[2/5] Checking your Tally setup..."
+Section "2/6" "Checking your Tally setup"
 $TrnField = "VATTINNUMBER"
 # Auto-discover TDL add-on files instead of asking for a path.
 $TdlFiles = @()
@@ -174,7 +183,7 @@ if ($winner) {
     Write-Host "      Defaults will be used - re-run tools\detect_trn_field.py later to confirm."
 }
 
-Write-Host "[3/5] Finding your sales and VAT ledgers in Tally..."
+Section "3/6" "Finding your sales and VAT ledgers in Tally"
 $ledgerOut = ""
 if (-not $DryRun) {
     $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
@@ -199,12 +208,6 @@ $DbPath = ($Root -replace '\\', '/') + "/dev.db"
 # still edit .env on their own machine, but the app only works through us.
 $AllowedHosts = "localhost,127.0.0.1"
 if ($TunnelHost) { $AllowedHosts = "$TunnelHost,$AllowedHosts" }
-if ($AllowLan -match '^[yY]') {
-    $lanIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-        Where-Object { $_.IPAddress -match '^(192\.168|10\.|172\.)' } |
-        Select-Object -First 1).IPAddress
-    if ($lanIp) { $AllowedHosts = "$AllowedHosts,$lanIp" }
-}
 $EnvBody = @"
 APP_ENV=production
 ALLOWED_HOSTS=$AllowedHosts
@@ -221,7 +224,7 @@ ADMIN_PASSWORD=$AdminPass
 SEED_DEMO=false
 "@
 
-Write-Host "[4/5] Saving your settings..."
+Section "4/6" "Saving your settings"
 if ($DryRun) {
     Write-Host "[dry-run] would write $Root\.env with:"
     Write-Host ($EnvBody -replace 'SECRET_KEY=.*', 'SECRET_KEY=<generated>' -replace 'ADMIN_PASSWORD=.*', 'ADMIN_PASSWORD=<hidden>')
@@ -230,13 +233,14 @@ if ($DryRun) {
     try {
         $envPath = Join-Path $Root ".env"
         & icacls $envPath /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
-    } catch { Write-Host "Note: restrict .env permissions manually (it contains your secret key)." }
+    } catch { Write-Host "    Note: restrict .env permissions manually (it contains your secret key)." }
+    Ok "Settings saved to .env"
 }
 
 if ($DryRun) {
     Write-Host "[dry-run] would create scheduled task AppSalesBackend (AppSalesBackend.exe port 8010)"
 } else {
-    Write-Host "[5/5] Starting the service (it will also start automatically on boot)..."
+    Section "5/6" "Installing the service (auto-starts on boot)"
     # Stop any backend already running (old install / login auto-start), otherwise
     # the new one can't bind port 8010 and keeps serving stale code.
     try { Stop-ScheduledTask -TaskName "AppSalesBackend" -ErrorAction SilentlyContinue } catch {}
@@ -266,17 +270,7 @@ if ($DryRun) {
         Write-Host "Could not register scheduled task (run PowerShell as Administrator). Start manually:"
         Write-Host "  & '$Exe' serve --host $BindHost --port 8010"
     }
-    if ($AllowLan -match '^[yY]') {
-        try {
-            New-NetFirewallRule -DisplayName "AppSales API (8010)" -Direction Inbound -LocalPort 8010 -Protocol TCP -Action Allow -ErrorAction Stop | Out-Null
-            Write-Host "Firewall: port 8010 opened for phones on this network."
-        } catch {
-            Write-Host "Firewall: allow inbound TCP 8010 manually if phones cannot connect:"
-            Write-Host "  New-NetFirewallRule -DisplayName 'AppSales API (8010)' -Direction Inbound -LocalPort 8010 -Protocol TCP -Action Allow"
-        }
-    } else {
-        Write-Host "LAN access disabled by design - phones connect via the Cloudflare tunnel."
-    }
+    Ok "Backend bound to 127.0.0.1 - phones reach it through the Cloudflare tunnel only."
 }
 
 # Desktop shortcut: double-click icon starts backend in background
@@ -309,14 +303,8 @@ if ($DryRun) {
     }
 }
 
-$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -like "192.168.*" } | Select-Object -First 1).IPAddress
-if (-not $ip) { $ip = "YOUR-PC-IP" }
-$PhoneUrl = if ($AllowLan -match '^[yY]') { "http://$ip`:8010" } else { "(run the Cloudflare step above to connect phones)" }
-Write-Host ""
-Write-Host "Optional: let phones connect from ANY Wi-Fi or mobile data (free, via Cloudflare)."
-# The tunnel is required: the backend stops serving while it is down.
-Write-Host ""
-Write-Host "Connecting phones from anywhere (Cloudflare tunnel) - required."
+$PhoneUrl = "(no tunnel yet - phones cannot connect)"
+Section "6/6" "Connecting phones from anywhere (Cloudflare tunnel)"
 $setupCf = "y"
 if ($setupCf -match '^[yY]') {
     $CfBin = Join-Path $Root "cloudflared-bin\cloudflared.exe"
@@ -392,7 +380,7 @@ if ($setupCf -match '^[yY]') {
                     & $CfBin tunnel create $TunnelName 2>$null
                     & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null
                 }
-                Write-Host 'Tunnel created.'
+                Ok "Tunnel created and routed: https://$TunnelHost"
             } "cloudflared tunnel create + route dns"
             # Newest credential file = the tunnel we just created (never an arbitrary older one).
             $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue |
@@ -431,15 +419,14 @@ if (-not $DryRun) {
 }
 
 Write-Host ""
-Write-Host "  ----------------------------------------"
+Write-Host "  ==========================================================="
 if ($script:ServiceOk) {
-    Write-Host "  All done - AppSales is installed."
+    Write-Host "   DONE - AppSales is installed."
 } else {
-    Write-Host "  Install done - start the backend with the desktop icon"
-    Write-Host "  ('AppSales Backend'), or from PowerShell as Administrator."
+    Write-Host "   DONE - start the backend with the 'AppSales Backend'"
+    Write-Host "          desktop icon (or run it as Administrator)."
 }
-Write-Host "  ----------------------------------------"
-Write-Host "  On the phone app, use this Server URL:"
-Write-Host "      $PhoneUrl"
-Write-Host "  Sign in with username: $AdminUser"
-Write-Host "  ----------------------------------------"
+Write-Host "   Phone app - Server URL:  $PhoneUrl"
+Write-Host "   Sign in as:              $AdminUser"
+Write-Host "  ==========================================================="
+Write-Host ""

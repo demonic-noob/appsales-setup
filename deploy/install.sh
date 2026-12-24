@@ -81,9 +81,8 @@ while true; do
   esac
 done
 export FORCE_ASK=0
-ask ALLOW_LAN "Also allow phones on THIS Wi-Fi network (LAN) to connect directly? [y/N]" "${ALLOW_LAN:-n}"
+# Cloudflare tunnel only - the backend never listens on the LAN.
 BIND_HOST="127.0.0.1"
-[ "$ALLOW_LAN" = "y" ] || [ "$ALLOW_LAN" = "Y" ] && BIND_HOST="0.0.0.0"
 
 export TALLY_COMPANY="$APP_COMPANY"
 export TALLY_BASE_URL
@@ -161,7 +160,6 @@ ask VAT_LEDGER "VAT ledger (we found this in Tally — Enter to accept)" "$VAT_L
 echo "Sales ledger: $SALES_LEDGER | VAT ledger: $VAT_LEDGER"
 
 SECRET_KEY=$($PYBIN -c "import secrets; print(secrets.token_hex(32))") || { echo "Could not generate SECRET_KEY — aborting."; exit 1; }
-HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "YOUR-PC-IP")
 
 case "$APP_COMPANY$TALLY_BASE_URL$SALES_LEDGER$VAT_LEDGER$TRN_FIELD" in
   *$'\n'*|*$'\r'*) echo "Illegal character in answers — please re-run and avoid line breaks."; exit 1 ;;
@@ -216,7 +214,6 @@ EOF
     echo "$UNIT" | sudo tee /etc/systemd/system/appsales.service >/dev/null
     sudo systemctl daemon-reload
     sudo systemctl enable --now appsales
-    if [ "$ALLOW_LAN" = "y" ] || [ "$ALLOW_LAN" = "Y" ]; then sudo ufw allow 8010/tcp 2>/dev/null || true; fi
   else
     echo "$UNIT" | sudo tee /etc/systemd/system/appsales.service >/dev/null || \
       echo "Could not install service (sudo needed). Run manually:"
@@ -250,10 +247,9 @@ else
   echo "No Desktop folder found — start anytime with ./run-backend.sh"
 fi
 
-PHONE_URL="http://$HOST_IP:8010"
-[ "$ALLOW_LAN" = "y" ] || [ "$ALLOW_LAN" = "Y" ] || PHONE_URL="(run the Cloudflare step above to connect phones)"
+PHONE_URL="(run the Cloudflare step below to connect phones)"
 echo
-echo "Optional: let phones connect from ANY Wi-Fi or mobile data (free, via Cloudflare)."
+echo "Phones connect from anywhere via Cloudflare (required - no LAN access)."
 ask SETUP_CLOUDFLARE "Set that up now? [Y/n]" "${SETUP_CLOUDFLARE:-y}"
 if [ "$SETUP_CLOUDFLARE" = "y" ] || [ "$SETUP_CLOUDFLARE" = "Y" ]; then
   echo "Setting up the secure tunnel — a browser will open for Cloudflare login..."
