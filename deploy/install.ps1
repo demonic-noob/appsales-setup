@@ -641,6 +641,19 @@ ingress:
                     Write-Host "WARNING: could not confirm $TunnelHost routes to this tunnel."
                     Write-Host "Phones may show a 404 - re-running the installer usually fixes it."
                 }
+                # cloudflared dropped this tunnel's key next to cert.pem (on the
+                # USB). The PC has its own copy in ~/.cloudflared now, so delete
+                # the stick copies - a customer's tunnel key must not travel
+                # around on the stick. (Never touches the PC's own ~/.cloudflared.)
+                if ($LoginCert) {
+                    $certDir = Split-Path -Parent $LoginCert
+                    if ($certDir -ne $cfHome) {
+                        $stickKeys = Get-ChildItem -Path $certDir -Filter *.json -ErrorAction SilentlyContinue |
+                            Where-Object { $_.BaseName -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
+                        foreach ($k in $stickKeys) { Remove-Item $k.FullName -Force -ErrorAction SilentlyContinue }
+                        if ($stickKeys) { Ok "Tunnel key removed from the USB stick (kept only on this PC)." }
+                    }
+                }
                 $existingCfService = Get-Service -Name "cloudflared" -ErrorAction SilentlyContinue
                 if ($existingCfService) {
                     # Their PC already has a cloudflared service (their own or an
