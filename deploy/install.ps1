@@ -343,19 +343,26 @@ if ($setupCf -match '^[yY]') {
         }
         if ($TunnelHost) { $PhoneUrl = "https://$TunnelHost" }
     } else {
-        Write-Host "Setting up the secure tunnel - a browser will open for Cloudflare login..."
-        if ($DryRun) {
-            Write-Host "[dry-run] would run: $CfBin tunnel login"
+        $certPath = "$env:USERPROFILE\.cloudflared\cert.pem"
+        if (Test-Path $certPath) {
+            Write-Host "Using your existing Cloudflare login - no browser needed."
         } else {
-            & $CfBin tunnel login
+            Write-Host "Setting up the secure tunnel - a browser will open for Cloudflare login..."
+            if ($DryRun) {
+                Write-Host "[dry-run] would run: $CfBin tunnel login"
+            } else {
+                & $CfBin tunnel login
+            }
         }
         $TunnelDomain = Ask "TUNNEL_DOMAIN" "Your domain on Cloudflare (e.g. softtech.me)" "softtech.me"
         $CompanySlug = ($Company.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
         $TunnelHost = Ask "TUNNEL_HOSTNAME" "Phone hostname (one per company, under your domain)" "$CompanySlug.$TunnelDomain"
         if ($TunnelHost) {
             $TunnelName = "appsales-" + ($TunnelHost -split '\.')[0]
-            Step { & $CfBin tunnel create $TunnelName 2>$null; & $CfBin tunnel route dns $TunnelName $TunnelHost 2>$null; Write-Host 'Tunnel created.' } "cloudflared tunnel create + route dns"
-            $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue | Select-Object -First 1
+            Step { & $CfBin tunnel create $TunnelName 2>$null; & $CfBin tunnel route dns --overwrite-dns $TunnelName $TunnelHost 2>$null; Write-Host 'Tunnel created.' } "cloudflared tunnel create + route dns"
+            # Newest credential file = the tunnel we just created (never an arbitrary older one).
+            $cred = Get-ChildItem "$env:USERPROFILE\.cloudflared\*.json" -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if ($DryRun) {
                 Write-Host "[dry-run] would write tunnel config for $TunnelHost -> http://localhost:8010 and install the service"
             } elseif ($cred) {
@@ -368,8 +375,9 @@ ingress:
     service: http://localhost:8010
   - service: http_status:404
 "@
-                $cfg | Set-Content -Encoding ascii "$env:USERPROFILE\.cloudflared\config.yml"
-                try { & $CfBin service install } catch { Write-Host "Start it with: & '$CfBin' tunnel --config `"$env:USERPROFILE\.cloudflared\config.yml`" run $TunnelName" }
+                $cfgPath = "$env:USERPROFILE\.cloudflared\config-$TunnelName.yml"
+                $cfg | Set-Content -Encoding ascii $cfgPath
+                try { & $CfBin --config $cfgPath service install } catch { Write-Host "Start it with: & '$CfBin' --config `"$cfgPath`" run $TunnelName" }
             }
             $PhoneUrl = "https://$TunnelHost"
         }
