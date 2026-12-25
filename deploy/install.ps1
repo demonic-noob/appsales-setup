@@ -270,9 +270,9 @@ if ($DryRun) {
     Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue |
         ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 1
-    $action = New-ScheduledTaskAction -Execute $Exe `
-        -Argument "serve --host $BindHost --port 8010" `
-        -WorkingDirectory $Root
+    # Hidden launch: a raw task action opens a console window on boot/logon.
+    $action = New-ScheduledTaskAction -Execute "powershell.exe" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"Start-Process -FilePath '$Exe' -ArgumentList 'serve','--host','$BindHost','--port','8010' -WorkingDirectory '$Root' -WindowStyle Hidden`""
     $triggers = @(
         (New-ScheduledTaskTrigger -AtStartup),
         (New-ScheduledTaskTrigger -AtLogOn)
@@ -302,7 +302,7 @@ $RunnerBat = Join-Path $Root "run-backend.bat"
 @echo off
 cd /d "%~dp0"
 netstat -ano | findstr ":8010" | findstr LISTENING >nul && exit /b
-start "AppSales Backend" /min "%~dp0backend-exe\AppSalesBackend.exe" serve --host $BindHost --port 8010
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Start-Process -FilePath '%~dp0backend-exe\AppSalesBackend.exe' -ArgumentList 'serve','--host','$BindHost','--port','8010' -WorkingDirectory '%~dp0' -WindowStyle Hidden"
 "@ | Set-Content -Encoding ascii $RunnerBat
 # Launchers + uninstaller: a USB install only carries install.ps1, so the
 # desktop-icon target and the uninstaller are written here too (overwrite =
